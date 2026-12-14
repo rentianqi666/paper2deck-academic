@@ -133,14 +133,19 @@ def build_result(
             "warnings": validation.get("warnings", []),
         }
 
-    result: dict[str, Any] = {
-        "case_id": case.case_id,
-        "status": status,
-        "summary": (
+    if plan.get("slides"):
+        summary = (
             f"{len(plan.get('slides', []))}-slide editable academic deck built from "
             f"{paper.source.name} ({paper.page_count} pages); "
             f"{sum(1 for s in plan.get('slides', []) if s.get('visual'))} slides use a figure/table."
-        ),
+        )
+    else:
+        summary = f"No slide content could be generated from {paper.source.name}: {error or 'see uncertainty'}."
+
+    result: dict[str, Any] = {
+        "case_id": case.case_id,
+        "status": status,
+        "summary": summary,
         "audience": case.audience,
         "duration_min": case.duration_min,
         "language": plan.get("language"),

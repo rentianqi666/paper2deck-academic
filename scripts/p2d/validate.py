@@ -36,10 +36,19 @@ def _collect_contract(output_contract: Any) -> tuple[list[str], list[str]]:
         return files, fields
     if not isinstance(output_contract, dict):
         return files, fields
-    for key in ("files", "required_files", "artifacts", "deliverables", "outputs"):
+    for key in ("files", "required_files", "artifacts", "deliverables", "outputs", "required_outputs"):
         value = output_contract.get(key)
         if isinstance(value, list):
             for item in value:
+                if isinstance(item, str):
+                    files.append(item)
+                elif isinstance(item, dict):
+                    for k in ("path", "name", "file"):
+                        if isinstance(item.get(k), str):
+                            files.append(item[k])
+                            break
+        elif isinstance(value, dict):
+            for item in value.values():
                 if isinstance(item, str):
                     files.append(item)
                 elif isinstance(item, dict):

@@ -115,8 +115,6 @@ def _run_report(
         "## Artifacts",
         "",
     ]
-    for name in ("deck", "pdf", "preview", "evidence_map", "speaker_notes", "plan", "paper_digest"):
-        pass
     for path in sorted(output_dir.glob("*.pptx")) + sorted((output_dir / "render").glob("*.pdf")):
         lines.append(f"- `{relpath(path, output_dir)}` ({path.stat().st_size / 1024:.1f} KB)")
     previews = sorted((output_dir / "preview").glob("slide-*.png"))
@@ -204,10 +202,19 @@ def _contract_names(output_contract: Any) -> list[str]:
     if isinstance(output_contract, list):
         names.extend(item for item in output_contract if isinstance(item, str))
     elif isinstance(output_contract, dict):
-        for key in ("files", "required_files", "artifacts", "deliverables", "outputs"):
+        for key in ("files", "required_files", "artifacts", "deliverables", "outputs", "required_outputs"):
             value = output_contract.get(key)
             if isinstance(value, list):
                 for item in value:
+                    if isinstance(item, str):
+                        names.append(item)
+                    elif isinstance(item, dict):
+                        for k in ("path", "name", "file"):
+                            if isinstance(item.get(k), str):
+                                names.append(item[k])
+                                break
+            elif isinstance(value, dict):
+                for item in value.values():
                     if isinstance(item, str):
                         names.append(item)
                     elif isinstance(item, dict):

@@ -342,11 +342,18 @@ class DeckBuilder:
     # ------------------------------------------------------------------
     # Layout selection
     # ------------------------------------------------------------------
+    def _all_layouts(self) -> list[Any]:
+        assert self.prs is not None
+        layouts = []
+        for master in self.prs.slide_masters:
+            layouts.extend(master.slide_layouts)
+        return layouts
+
     def _layout_by_kind(self, kind: str):
         assert self.prs is not None
         best = None
         best_score = -100.0
-        for layout in self.prs.slide_layouts:
+        for layout in self._all_layouts():
             types = []
             for shape in layout.placeholders:
                 types.append(_ph_name(shape))
@@ -388,7 +395,8 @@ class DeckBuilder:
                 best_score = score
                 best = layout
         if best is None:
-            best = self.prs.slide_layouts[0]
+            layouts = self._all_layouts()
+            best = layouts[0] if layouts else self.prs.slide_layouts[0]
         return best
 
     def _placeholders(self, slide) -> tuple[Optional[Any], Optional[Any], list[Any]]:
@@ -572,6 +580,7 @@ class DeckBuilder:
             card.line.color.rgb = ACCENT_SOFT
             tf = card.text_frame
             tf.word_wrap = True
+            tf.vertical_anchor = MSO_ANCHOR.TOP
             tf.margin_left = Inches(0.16)
             tf.margin_right = Inches(0.16)
             tf.margin_top = Inches(0.14)
@@ -584,6 +593,8 @@ class DeckBuilder:
             p2.text = visual.get("caption", "See the source PDF for the exact figure or table.")
             for run in p2.runs:
                 _set_run(run, 11, bold=False, color=INK, font=self.font)
+        else:
+            card = None
 
         # Caption under the visual.
         caption = f"{visual.get('label', 'Evidence')} · p. {visual.get('page', '?')}"
@@ -596,6 +607,12 @@ class DeckBuilder:
                 cap_top = pic.top / 914400 + pic.height / 914400 + 0.04
             except Exception:
                 cap_top = bottom_limit - 0.3
+        elif card is not None:
+            cap_top = card.top / 914400 + card.height / 914400 + 0.04
+        if not has_image and card is not None:
+            # The evidence card already carries the label, page, and caption;
+            # a second caption line would duplicate it.
+            return
         box = slide.shapes.add_textbox(Inches(0.55), Inches(min(cap_top, bottom_limit - 0.2)), Inches(slide_w_in - 1.1), Inches(0.26))
         tf = box.text_frame
         tf.word_wrap = True

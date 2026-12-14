@@ -97,6 +97,8 @@ def _clean_sentence(sentence: str) -> str:
     sentence = re.sub(r"^(?:In this (?:paper|work|section),?\s*)", "", sentence, flags=re.I)
     sentence = re.sub(r"^(?:Here,?\s*)", "", sentence, flags=re.I)
     sentence = re.sub(r"^(?:Moreover|Furthermore|Additionally|However|Thus|Therefore|Hence),?\s*", "", sentence, flags=re.I)
+    sentence = re.sub(r"\s+([,.;:!?])", r"\1", sentence)
+    sentence = re.sub(r"([,;:])(?=\S)", r"\1 ", sentence)
     sentence = re.sub(r"\s+", " ", sentence).strip(" ,;:")
     return sentence
 
@@ -524,7 +526,7 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
     if paper.venue:
         subtitle_parts.append(paper.venue)
     if not subtitle_parts:
-        subtitle_parts.append(f"Audience: {case.audience}")
+        subtitle_parts.append(T(f"听众：{case.audience}", f"Audience: {case.audience}"))
     subtitle = " · ".join(unique(subtitle_parts))
 
     # Slide budget: title + references reserve two slots.
@@ -917,14 +919,18 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
     # References / provenance
     reference_lines = []
     if paper.title:
-        authors = paper.authors or "Authors not extracted"
-        reference_lines.append(_bullet(f"{authors}. {paper.title}. {paper.venue or 'Provided source PDF'}.", 180))
+        authors = paper.authors or T("作者未提取", "Authors not extracted")
+        venue = paper.venue or T("提供的源 PDF", "Provided source PDF")
+        reference_lines.append(_bullet(f"{authors}. {paper.title}. {venue}.", 180))
     # Keep the reference slide to the paper itself plus provenance. Raw
     # reference-list extraction is often concatenated by PDF line order and is
     # not reliable enough to present as an exact citation.
     reference_lines.append(
         _bullet(
-            f"Page references in this deck point to the provided PDF ({paper.page_count} pages); figure/table labels follow the paper."
+            T(
+                f"本 deck 的页码均指向提供的 PDF（共 {paper.page_count} 页）；图表编号沿用论文原编号。",
+                f"Page references in this deck point to the provided PDF ({paper.page_count} pages); figure/table labels follow the paper.",
+            )
         )
     )
     slides.append(
@@ -1023,6 +1029,12 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         uncertainty.append("The paper title could not be extracted from the source; a case-level title was used.")
     if case.slide_max and len(slides) > case.slide_max:
         uncertainty.append(f"Slide cap {case.slide_max} could not be met exactly; {len(slides)} slides were produced.")
+    uncertainty.append(
+        "Figure/table assets are page-region crops from the source PDF; re-check the caption/page if a crop includes neighboring text."
+    )
+    uncertainty.append(
+        "The automatic narrative is extractive; claim wording and speaker emphasis should be reviewed against the cited page."
+    )
 
     plan = {
         "schema_version": SCHEMA_VERSION,
