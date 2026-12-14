@@ -1,0 +1,9 @@
+# Required for the editable PPTX path.
+python-pptx>=0.6.23,<2
+pypdf>=3.17,<7
+Pillow>=9.5,<13
+
+# Optional native/source extras:
+#   PyMuPDF>=1.24      better text blocks + figure crops
+#   LibreOffice        PPTX -> PDF rendering (system package, not pip)
+#   poppler-utils      pdftotext/pdftoppm fallback (system package)

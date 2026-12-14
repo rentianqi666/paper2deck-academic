@@ -1,0 +1,221 @@
+"""Page-level evidence mapping and numeric/citation fidelity checks."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any, Optional
+
+from .extract import Paper
+from .util import (
+    NUMBER_RE,
+    canonical_number,
+    clip_text,
+    normalize_text,
+    numeric_tokens,
+    text_key,
+    write_json,
+    write_text,
+)
+
+
+def _find_number(paper: Paper, token: str) -> Optional[dict[str, Any]]:
+    value, unit = canonical_number(token)
+    candidates = []
+    for item in paper.numeric_index:
+        item_value, item_unit = canonical_number(item["token"])
+        if item_value == value and (not unit or not item_unit or unit == item_unit):
+            candidates.append(item)
+    if candidates:
+        # Prefer a results/analysis sentence over a setup mention.
+        candidates.sort(key=lambda item: (item.get("section") not in {"results", "analysis"}, item.get("page", 0)))
+        return candidates[0]
+    # Fall back to a page containing the raw numeric value.
+    if value:
+        for page in paper.pages:
+            if re.search(r"(?<![\d.])" + re.escape(value) + r"(?![\d])", page.text.replace(",", "")):
+                return {"token": token, "sentence": clip_text(page.text[:500], 300), "page": page.number, "section": "page"}
+    return None
+
+
+def _figure_labels(paper: Paper) -> dict[str, Any]:
+    return {f.label.lower(): f for f in paper.figures}
+
+
+def _section_labels(paper: Paper) -> set[str]:
+    return {s.heading.lower() for s in paper.sections} | {s.key for s in paper.sections}
+
+
+def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> dict[str, Any]:
+    paper_key = text_key(paper.full_text)
+    figure_map = _figure_labels(paper)
+    section_labels = _section_labels(paper)
+    slide_entries = []
+    total_warnings = []
+    total_errors = []
+
+    for index, slide in enumerate(plan.get("slides", []), start=1):
+        sources = []
+        warnings = []
+        errors = []
+        for item in slide.get("evidence", []):
+            if not item:
+                continue
+            kind = item.get("kind", "page")
+            label = item.get("label", "")
+            page = item.get("page")
+            quote = item.get("quote", "")
+            source = {
+                "kind": kind,
+                "label": label,
+                "page": page,
+                "quote": quote,
+                "verified": True,
+                "note": "",
+            }
+            if kind in {"figure", "table"}:
+                figure = figure_map.get(label.lower())
+                if not figure:
+                    errors.append(f"unknown {kind} label: {label}")
+                    source["verified"] = False
+                else:
+                    source["asset"] = figure.asset
+                    source["caption"] = figure.caption
+                    if figure.page != page:
+                        warnings.append(f"{label} page {page} != detected page {figure.page}")
+                        source["note"] = f"caption detected on page {figure.page}"
+            elif kind == "section":
+                if label.lower() not in section_labels:
+                    warnings.append(f"section label not found: {label}")
+                    source["verified"] = False
+                if quote and text_key(quote) and text_key(quote) not in paper_key:
+                    # Allow quotes that are a caption or a heading.
+                    if not any(text_key(quote) in text_key(f.quote) for f in paper.figures):
+                        warnings.append(f"section quote not found verbatim on p.{page}")
+                        source["note"] = "quote not found verbatim; check page/caption"
+            elif kind == "number":
+                found = _find_number(paper, label)
+                if not found:
+                    errors.append(f"number not found in paper: {label}")
+                    source["verified"] = False
+                else:
+                    source["page"] = found.get("page", page)
+                    source["quote"] = found.get("sentence", quote)
+            elif kind == "page":
+                if isinstance(page, int) and not (1 <= page <= paper.page_count):
+                    errors.append(f"page {page} outside 1..{paper.page_count}")
+                    source["verified"] = False
+            sources.append(source)
+
+        # Every numeric token on the slide must be traceable.
+        text = slide.get("title", "") + " " + " ".join(slide.get("bullets", []))
+        numbers = []
+        for token in numeric_tokens(text):
+            found = _find_number(paper, token)
+            numbers.append(
+                {
+                    "token": token,
+                    "verified": bool(found),
+                    "page": found.get("page") if found else None,
+                    "source_quote": clip_text(found.get("sentence", ""), 260) if found else "",
+                }
+            )
+            if not found:
+                warnings.append(f"number not traced: {token}")
+
+        # Figure/table labels mentioned in prose must exist.
+        for match in re.finditer(r"\b(Figure|Fig\.?|Table)\s*([0-9]{1,2}[A-Za-z]?)\b", text):
+            label = f"{'Table' if match.group(1).lower().startswith('table') else 'Figure'} {match.group(2)}"
+            if label.lower() not in figure_map:
+                warnings.append(f"prose mentions missing {label}")
+
+        entry = {
+            "slide": index,
+            "kind": slide.get("kind"),
+            "title": slide.get("title"),
+            "claim": slide.get("claim"),
+            "sources": sources,
+            "numbers": numbers,
+            "speaker_notes": slide.get("notes", ""),
+            "warnings": warnings,
+            "errors": errors,
+        }
+        slide_entries.append(entry)
+        total_warnings.extend(f"slide {index}: {w}" for w in warnings)
+        total_errors.extend(f"slide {index}: {e}" for e in errors)
+
+    result = {
+        "schema_version": "paper2deck-evidence/v1",
+        "case_id": plan.get("case_id"),
+        "paper": {
+            "source": paper.source.name,
+            "title": paper.title,
+            "page_count": paper.page_count,
+            "figure_count": len(paper.figures),
+        },
+        "summary": {
+            "slides": len(slide_entries),
+            "sourced_slides": sum(1 for entry in slide_entries if entry["sources"]),
+            "verified_numbers": sum(1 for entry in slide_entries for n in entry["numbers"] if n["verified"]),
+            "unverified_numbers": sum(1 for entry in slide_entries for n in entry["numbers"] if not n["verified"]),
+            "warnings": len(total_warnings),
+            "errors": len(total_errors),
+        },
+        "slides": slide_entries,
+        "warnings": total_warnings,
+        "errors": total_errors,
+    }
+    write_json(output_dir / "evidence_map.json", result)
+    write_text(output_dir / "evidence_map.md", _evidence_markdown(result))
+    return result
+
+
+def _evidence_markdown(evidence: dict[str, Any]) -> str:
+    lines = [
+        f"# Evidence map — {evidence.get('case_id', 'case')}",
+        "",
+        f"Paper: **{evidence['paper']['title'] or 'untitled'}** · {evidence['paper']['page_count']} pages · "
+        f"{evidence['paper']['figure_count']} figures/tables",
+        "",
+        "Every slide is mapped to a page, section, figure/table, or numeric source in the provided PDF. "
+        "Quotes are verbatim from the extraction unless marked otherwise.",
+        "",
+    ]
+    for entry in evidence["slides"]:
+        lines.append(f"## Slide {entry['slide']:02d} — {entry['title']}")
+        lines.append("")
+        lines.append(f"- Claim: {entry.get('claim') or entry['title']}")
+        if entry["sources"]:
+            for source in entry["sources"]:
+                lines.append(
+                    f"- {source['kind'].title()}: **{source['label']}** (p. {source['page']})"
+                    + (f" — {source['quote']}" if source.get("quote") else "")
+                )
+        else:
+            lines.append("- No explicit source attached.")
+        if entry["numbers"]:
+            verified = [n for n in entry["numbers"] if n["verified"]]
+            unverified = [n for n in entry["numbers"] if not n["verified"]]
+            if verified:
+                lines.append("- Numbers: " + "; ".join(f"{n['token']} (p. {n['page']})" for n in verified))
+            if unverified:
+                lines.append("- Unverified numbers: " + ", ".join(n["token"] for n in unverified))
+        if entry["warnings"] or entry["errors"]:
+            for warning in entry["warnings"]:
+                lines.append(f"- Check: {warning}")
+            for error in entry["errors"]:
+                lines.append(f"- Error: {error}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def build_speaker_notes(plan: dict[str, Any], output_dir: Path) -> Path:
+    lines = [f"# Speaker notes — {plan.get('deck_title', '')}", ""]
+    for index, slide in enumerate(plan.get("slides", []), start=1):
+        lines.append(f"## Slide {index:02d} — {slide.get('title', '')}")
+        lines.append("")
+        lines.append(slide.get("notes", "").strip() or "(no notes)")
+        lines.append("")
+    path = output_dir / "speaker_notes.md"
+    write_text(path, "\n".join(lines))
+    return path

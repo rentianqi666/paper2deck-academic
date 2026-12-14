@@ -1,0 +1,73 @@
+# Evidence map schema (`paper2deck-evidence/v1`)
+
+`evidence_map.json` is the deck's audit trail. It is deliberately redundant with
+the slide itself: a reviewer can read a slide's claim, its source page, the exact
+quote, and every number without opening the PDF.
+
+```json
+{
+  "schema_version": "paper2deck-evidence/v1",
+  "case_id": "case-1",
+  "paper": {
+    "source": "paper.pdf",
+    "title": "Paper title",
+    "page_count": 15,
+    "figure_count": 7
+  },
+  "summary": {
+    "slides": 10,
+    "sourced_slides": 10,
+    "verified_numbers": 12,
+    "unverified_numbers": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  "slides": [
+    {
+      "slide": 5,
+      "kind": "results",
+      "title": "Results: 28.4 BLEU on WMT 2014 EN-DE",
+      "claim": "The method improves the main metric.",
+      "sources": [
+        {
+          "kind": "table",
+          "label": "Table 2",
+          "page": 8,
+          "quote": "Table 2: ...",
+          "verified": true,
+          "note": "",
+          "asset": "assets/table-2.png",
+          "caption": "..."
+        }
+      ],
+      "numbers": [
+        {
+          "token": "28.4 BLEU",
+          "verified": true,
+          "page": 8,
+          "source_quote": "Our model achieves 28.4 BLEU ..."
+        }
+      ],
+      "speaker_notes": "...",
+      "warnings": [],
+      "errors": []
+    }
+  ],
+  "warnings": [],
+  "errors": []
+}
+```
+
+## Checks performed
+
+| Check | Behavior |
+|---|---|
+| Figure/table label exists | Error if a slide cites a label that is not in the paper index |
+| Page in range | Error if a source page is outside `1..page_count` |
+| Section quote | Warning if the quote is not found verbatim (captions/headings allowed) |
+| Number trace | Every numeric token on a slide is looked up; unverified numbers are warnings |
+| Prose figure ref | `Figure N`/`Table N` mentioned in a bullet must exist |
+| Slide coverage | Every slide must have at least one source |
+
+Errors block `complete` status; warnings are allowed but listed in
+`validation.json` and `run_report.md`.

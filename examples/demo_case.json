@@ -1,0 +1,11 @@
+{
+  "case_id": "demo-efficientner",
+  "paper": {"path": "demo_paper.md", "title": "EfficientNER: A Lightweight Tagger for Low-Resource Named Entity Recognition"},
+  "audience": "computational linguistics seminar",
+  "duration_min": 10,
+  "slide_count": 6,
+  "output_contract": {
+    "files": ["demo-efficientner.pptx", "demo-efficientner.pdf", "result.json", "evidence_map.json"],
+    "fields": ["case_id", "status", "summary", "artifacts", "slides", "sources", "uncertainty"]
+  }
+}

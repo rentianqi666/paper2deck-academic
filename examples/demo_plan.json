@@ -1,0 +1,113 @@
+{
+  "schema_version": "paper2deck-plan/v1",
+  "case_id": "demo-efficientner",
+  "deck_title": "EfficientNER: A Lightweight Tagger for Low-Resource NER",
+  "deck_short_title": "EfficientNER",
+  "subtitle": "Synthetic demo · computational linguistics seminar",
+  "language": "en",
+  "audience": "computational linguistics seminar",
+  "duration_min": 10,
+  "slide_count": 6,
+  "max_slides": 6,
+  "slides": [
+    {
+      "kind": "title",
+      "layout": "title",
+      "title": "EfficientNER: A Lightweight Tagger for Low-Resource NER",
+      "subtitle": "Synthetic demo · computational linguistics seminar",
+      "bullets": [],
+      "visual": null,
+      "evidence": [
+        {"kind": "page", "label": "Title page", "page": 1, "quote": "EfficientNER: A Lightweight Tagger for Low-Resource Named Entity Recognition"}
+      ],
+      "notes": "Open with the deployment problem, then preview the three-part method and the two benchmark results.",
+      "claim": "A compact tagger can recover most of the accuracy of larger models in low-resource NER."
+    },
+    {
+      "kind": "motivation",
+      "layout": "content",
+      "title": "Why low-resource NER needs a smaller tagger",
+      "bullets": [
+        "Low-resource NER faces scarce annotation and a limited inference budget.",
+        "Large pre-trained taggers require substantial GPU memory and many parameters.",
+        "The paper asks whether a compact tagger can stay accurate with 10% of the labels."
+      ],
+      "visual": null,
+      "evidence": [
+        {"kind": "section", "label": "Introduction", "page": 1, "quote": "Low-resource named entity recognition faces two constraints: scarce annotation and limited inference budget."}
+      ],
+      "notes": "Transition: from the deployment setting to the research question. Emphasize that the constraint is both annotation and compute, not only model size.",
+      "claim": "Deployment constraints make compact low-resource taggers worth studying."
+    },
+    {
+      "kind": "method",
+      "layout": "content",
+      "title": "EfficientNER: lexicon + four-layer encoder + contrastive objective",
+      "bullets": [
+        "A lexicon module builds a domain gazetteer from unlabelled text.",
+        "A four-layer Transformer encoder produces token representations.",
+        "A contrastive objective separates entity types and groups same-type mentions.",
+        "Training uses 10% of the labels, batch size 32, and 20 epochs."
+      ],
+      "visual": null,
+      "evidence": [
+        {"kind": "section", "label": "Method", "page": 1, "quote": "EfficientNER combines three components."}
+      ],
+      "notes": "Transition: explain the three components in the order they appear in the paper. If asked about the loss, point to the contrastive objective and note that it adds a second forward pass.",
+      "claim": "The method combines lexicon knowledge, a compact encoder, and contrastive training."
+    },
+    {
+      "kind": "results",
+      "layout": "content",
+      "title": "Results: 84.6% F1 on CoNLL with 10% of the labels",
+      "bullets": [
+        "EfficientNER reaches 84.6% F1 on CoNLL, 2.8 points above BiLSTM-CRF.",
+        "On WNUT it reaches 61.2% F1, 1.5 points above the same baseline.",
+        "The lexicon module contributes 1.9 points; the contrastive objective adds 0.7.",
+        "A larger pre-trained tagger remains 3.1 points higher on CoNLL."
+      ],
+      "visual": null,
+      "evidence": [
+        {"kind": "section", "label": "Results", "page": 1, "quote": "EfficientNER reaches 84.6% F1 on CoNLL, 2.8 points above BiLSTM-CRF."},
+        {"kind": "number", "label": "84.6% F1", "page": 1, "quote": "EfficientNER reaches 84.6% F1 on CoNLL."}
+      ],
+      "notes": "Transition: from method to the main comparison. State the trade-off explicitly: the compact model is not the absolute best, but it is much smaller.",
+      "claim": "The compact model closes most of the gap at a fraction of the deployment cost."
+    },
+    {
+      "kind": "limitations",
+      "layout": "content",
+      "title": "Limitations: two English datasets and a lexicon dependency",
+      "bullets": [
+        "Evaluation covers two English datasets; cross-lingual transfer is untested.",
+        "The lexicon module depends on unlabelled domain text.",
+        "The contrastive objective increases training time."
+      ],
+      "visual": null,
+      "evidence": [
+        {"kind": "section", "label": "Limitations", "page": 1, "quote": "The evaluation covers two English datasets and does not test cross-lingual transfer."}
+      ],
+      "notes": "Do not oversell the result. The larger tagger still wins on CoNLL by 3.1 points; the contribution is the cost-accuracy trade-off, not state of the art.",
+      "claim": "The claims are bounded by two English benchmarks and the availability of domain text."
+    },
+    {
+      "kind": "conclusion",
+      "layout": "content",
+      "title": "Takeaway: most of the accuracy at a fraction of the cost",
+      "bullets": [
+        "A compact tagger with lexicon enhancement and contrastive training is competitive.",
+        "The trade-off is explicit: lower cost, slightly lower accuracy than a large tagger.",
+        "Next: multilingual transfer and quantization."
+      ],
+      "visual": null,
+      "evidence": [
+        {"kind": "section", "label": "Conclusion", "page": 1, "quote": "EfficientNER shows that a compact tagger with lexicon enhancement and contrastive training can recover most of the accuracy of larger models at a fraction of the deployment cost."}
+      ],
+      "notes": "Close on the trade-off, not on a new claim. Invite questions about cross-lingual transfer and the cost of the contrastive pass.",
+      "claim": "The paper's contribution is a cost-accuracy trade-off, not a new state of the art."
+    }
+  ],
+  "uncertainty": [
+    "Synthetic demonstration paper; numbers are not real scientific results."
+  ]
+}
