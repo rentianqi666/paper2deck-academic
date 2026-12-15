@@ -456,6 +456,27 @@ def run(args: argparse.Namespace) -> int:
             errors = validate_plan(plan, paper)
             if errors:
                 warnings.extend(f"custom plan: {error}" for error in errors)
+            critical = any(
+                "plan has no slides" in error
+                or "missing title" in error
+                or "missing speaker notes" in error
+                or "missing evidence" in error
+                for error in errors
+            )
+            if critical:
+                warnings.append("Custom plan is structurally incomplete; using the automatic plan as a safe fallback.")
+                plan = build_plan(paper, case)
+                plan["plan_source"] = "auto_fallback"
+            elif case.slide_max and len(plan.get("slides", [])) > int(case.slide_max):
+                kept = list(plan["slides"])[: int(case.slide_max)]
+                conclusion = next((s for s in plan["slides"] if s.get("kind") == "conclusion"), None)
+                if conclusion is not None and not any(s.get("kind") == "conclusion" for s in kept):
+                    kept[-1] = conclusion
+                plan["slides"] = kept
+                plan["slide_count"] = len(kept)
+                warnings.append(
+                    f"Custom plan had more than {case.slide_max} slides; kept the cap and protected the conclusion."
+                )
     else:
         plan = build_plan(paper, case)
         plan["plan_source"] = "auto_fallback"
