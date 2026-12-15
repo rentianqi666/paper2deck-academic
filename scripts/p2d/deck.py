@@ -214,6 +214,75 @@ def _fit_title(title: str, width_in: float, height_in: float, language: str, bas
     return 20.0
 
 
+ROLE_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("title", ("title", "cover", "封面", "题目", "报告题目")),
+    ("context", ("background", "motivation", "introduction", "problem", "question", "背景", "动机", "问题", "引言")),
+    ("method", ("method", "approach", "architecture", "framework", "model", "方法", "架构", "模型", "设计")),
+    ("results", ("result", "evaluation", "performance", "结果", "性能", "效果")),
+    ("setup", ("setup", "experiment", "dataset", "实验", "设置", "数据", "评测")),
+    ("discussion", ("analysis", "discussion", "limitation", "分析", "讨论", "局限", "不足")),
+    ("conclusion", ("conclusion", "summary", "takeaway", "结论", "总结", "展望")),
+    ("backup", ("reference", "appendix", "backup", "致谢", "谢谢", "参考文献", "附录", "备份")),
+]
+
+
+PLAN_ROLE_MAP = {
+    "title": "title",
+    "motivation": "context",
+    "question": "context",
+    "contributions": "context",
+    "method": "method",
+    "method_detail": "method",
+    "setup": "setup",
+    "results": "results",
+    "results_detail": "results",
+    "ablation": "results",
+    "analysis": "discussion",
+    "limitations": "discussion",
+    "conclusion": "conclusion",
+    "references": "backup",
+    "backup": "backup",
+}
+
+
+def _slide_role(slide, index: int) -> str:
+    """Infer the page role of a starting-deck slide without trusting its order."""
+    try:
+        title = slide.shapes.title.text if slide.shapes.title is not None else ""
+    except Exception:
+        title = ""
+    try:
+        layout_name = slide.slide_layout.name or ""
+    except Exception:
+        layout_name = ""
+    sample = " ".join(
+        shape.text for shape in slide.shapes
+        if getattr(shape, "has_text_frame", False)
+    )
+    low_title = title.lower()
+    low_layout = layout_name.lower()
+    if index == 0 and ("title slide" in low_layout or not low_title):
+        return "title"
+    if "title slide" in low_layout or "封面" in layout_name:
+        return "title"
+    for role, keywords in ROLE_KEYWORDS:
+        if any(keyword in low_title for keyword in keywords):
+            return role
+    for role, keywords in ROLE_KEYWORDS:
+        if any(keyword in low_layout for keyword in keywords):
+            return role
+    # Very small decks often use only title/content layouts; fall back to order.
+    if index == 0:
+        return "title"
+    if index == 1:
+        return "context"
+    return "generic"
+
+
+def _plan_role(slide: dict[str, Any]) -> str:
+    return PLAN_ROLE_MAP.get(str(slide.get("kind", "")), "context")
+
+
 class DeckBuilder:
     def __init__(
         self,
@@ -234,6 +303,7 @@ class DeckBuilder:
         self.preserved_title_slide = False
         self._source_path: Optional[Path] = None
         self._mode = "fallback"
+        self._starting_roles: list[str] = []
 
     # ------------------------------------------------------------------
     # Opening and template handling
@@ -242,8 +312,22 @@ class DeckBuilder:
         source = self.case.starting_deck or self.case.template
         if source and source.exists():
             self._source_path = source
-            self._mode = "adapt" if self.case.starting_deck else "template"
             self.prs = Presentation(str(source))
+            if self.case.starting_deck and len(self.prs.slides) > 0:
+                slide_count = len(self.prs.slides)
+                explicit_count = self.case.slide_max
+                looks_like_skeleton = slide_count >= 3 or (
+                    explicit_count is not None and slide_count >= int(explicit_count)
+                )
+                if looks_like_skeleton:
+                    self._mode = "edit"
+                    self._starting_roles = [_slide_role(slide, idx) for idx, slide in enumerate(self.prs.slides)]
+                else:
+                    # A one/two-slide "starting" file is usually a cover or
+                    # design reference, not a fixed page skeleton.
+                    self._mode = "template"
+            else:
+                self._mode = "template"
         else:
             self._mode = "fallback"
             self.prs = Presentation()
@@ -254,11 +338,8 @@ class DeckBuilder:
         if self.template_info_path:
             write_json(self.template_info_path, self.template_info)
 
-        if self._mode in {"template", "adapt"}:
-            if self._mode == "adapt" and self.prs.slides:
-                self._preserve_or_clear_starting_deck()
-            else:
-                self._delete_all_slides()
+        if self._mode == "template":
+            self._delete_all_slides()
         # Fallback template has no slides, but be defensive.
         if self._mode == "fallback":
             self._delete_all_slides()
@@ -289,6 +370,7 @@ class DeckBuilder:
             "layouts": layouts,
             "slides_before": len(self.prs.slides),
             "layout_count": len(layouts),
+            "starting_slide_roles": list(self._starting_roles),
         }
 
     def _delete_all_slides(self) -> None:
@@ -535,6 +617,10 @@ class DeckBuilder:
         bottom_limit = slide_h_in - 0.55
         right_limit = slide_w_in - 0.55
         has_image = bool(asset and Path(asset).exists())
+        picture_placeholder = next(
+            (shape for shape in slide.placeholders if _ph_name(shape) == "PICTURE"),
+            None,
+        )
         if has_image:
             try:
                 from PIL import Image
@@ -544,29 +630,36 @@ class DeckBuilder:
                 aspect = iw / max(1, ih)
             except Exception:
                 aspect = 1.6
-            if aspect >= 1.75:
-                # Wide figure: text on top, image bottom.
-                img_w = slide_w_in - 1.1
-                img_h = min((bottom_limit - top_limit) * 0.52, img_w / aspect)
-                left = Inches((slide_w_in - img_w) / 2)
-                top = Inches(bottom_limit - img_h - 0.25)
-            else:
-                img_h = min(bottom_limit - top_limit - 0.3, 4.9)
-                img_w = img_h * aspect
-                max_w = slide_w_in * 0.48
-                if img_w > max_w:
-                    img_w = max_w
-                    img_h = img_w / aspect
-                left = Inches(slide_w_in - 0.55 - img_w)
-                top = Inches(top_limit)
-            try:
-                pic = slide.shapes.add_picture(asset, left, top, width=Inches(img_w), height=Inches(img_h))
-                # Keep the image inside the safe area.
-                if pic.top + pic.height > Inches(bottom_limit):
-                    pic.top = Inches(bottom_limit) - pic.height
-            except Exception as exc:
-                self.warnings.append(f"could not insert {asset}: {exc}")
-                has_image = False
+            pic = None
+            if picture_placeholder is not None:
+                try:
+                    pic = picture_placeholder.insert_picture(asset)
+                except Exception:
+                    pic = None
+            if pic is None:
+                if aspect >= 1.75:
+                    # Wide figure: text on top, image bottom.
+                    img_w = slide_w_in - 1.1
+                    img_h = min((bottom_limit - top_limit) * 0.52, img_w / aspect)
+                    left = Inches((slide_w_in - img_w) / 2)
+                    top = Inches(bottom_limit - img_h - 0.25)
+                else:
+                    img_h = min(bottom_limit - top_limit - 0.3, 4.9)
+                    img_w = img_h * aspect
+                    max_w = slide_w_in * 0.48
+                    if img_w > max_w:
+                        img_w = max_w
+                        img_h = img_w / aspect
+                    left = Inches(slide_w_in - 0.55 - img_w)
+                    top = Inches(top_limit)
+                try:
+                    pic = slide.shapes.add_picture(asset, left, top, width=Inches(img_w), height=Inches(img_h))
+                    # Keep the image inside the safe area.
+                    if pic.top + pic.height > Inches(bottom_limit):
+                        pic.top = Inches(bottom_limit) - pic.height
+                except Exception as exc:
+                    self.warnings.append(f"could not insert {asset}: {exc}")
+                    has_image = False
 
         if not has_image:
             # Evidence card instead of pretending there is a figure.
@@ -734,6 +827,124 @@ class DeckBuilder:
         except Exception as exc:
             self.warnings.append(f"speaker notes could not be written: {exc}")
 
+    def _clear_slide_sample(self, slide) -> None:
+        """Clear sample copy from a starting-deck slide without touching design."""
+        for shape in list(slide.shapes):
+            try:
+                if shape.is_placeholder:
+                    ph_type = _ph_name(shape)
+                    if ph_type in {"TITLE", "CENTER_TITLE", "BODY", "OBJECT", "TEXT", "SUBTITLE"}:
+                        _clear_text_frame(shape.text_frame)
+                    continue
+            except Exception:
+                continue
+            # Long non-placeholder text boxes are usually sample copy. Keep
+            # short labels and decorative artwork.
+            if getattr(shape, "has_text_frame", False) and len(shape.text.strip()) > 40:
+                element = shape._element
+                element.getparent().remove(element)
+
+    def _set_backup_slide(self, slide, index: int, last: bool) -> None:
+        title = ("谢谢 / 提问" if last else "备用") if self.language == "zh" else ("Thank you / Questions" if last else "Backup")
+        note = (
+            "备用页：答案与补充证据见 evidence_map.json 和论文原文。"
+            if self.language == "zh"
+            else "Backup slide: additional evidence is in evidence_map.json and the source PDF."
+        )
+        self._set_title(slide, title, kind="content")
+        self._set_bullets(slide, [note], visual=False)
+        self._add_footer(slide, index)
+        self._set_notes(slide, note)
+
+    def _build_from_starting_deck(self, slides_plan: list[dict[str, Any]]) -> dict[str, Any]:
+        assert self.prs is not None
+        skeleton = list(self.prs.slides)
+        target = len(skeleton)
+        plans = list(slides_plan)[:target]
+        # Preserve the fixed skeleton count. If the plan is longer, prefer
+        # keeping the conclusion over the last lower-priority content slide.
+        if len(slides_plan) > target and target > 0:
+            conclusion = next((slide for slide in slides_plan if slide.get("kind") == "conclusion"), None)
+            if conclusion is not None and not any(slide.get("kind") == "conclusion" for slide in plans):
+                plans[-1] = conclusion
+
+        roles = [_slide_role(slide, idx) for idx, slide in enumerate(skeleton)]
+        assignments: list[Optional[dict[str, Any]]] = [None] * target
+        used: set[int] = set()
+
+        unmatched: list[dict[str, Any]] = []
+        # First pass: exact role matches only. This prevents an early
+        # "contributions" slide from stealing the only method slot.
+        for plan_slide in plans:
+            role = _plan_role(plan_slide)
+            candidates = [idx for idx in range(target) if idx not in used and roles[idx] == role]
+            if candidates:
+                idx = candidates[0]
+                assignments[idx] = plan_slide
+                used.add(idx)
+            else:
+                unmatched.append(plan_slide)
+        # Second pass: place overflow content into genuinely unused skeleton
+        # slides, preferring generic/backup pages before structural roles.
+        fallback_order = ["generic", "backup", "discussion", "context", "setup", "method", "results", "conclusion", "title"]
+        for plan_slide in unmatched:
+            idx = None
+            for fallback in fallback_order:
+                candidates = [i for i in range(target) if i not in used and roles[i] == fallback]
+                if candidates:
+                    idx = candidates[0]
+                    break
+            if idx is None:
+                for i in range(target):
+                    if i not in used:
+                        idx = i
+                        break
+            if idx is None:
+                break
+            assignments[idx] = plan_slide
+            used.add(idx)
+
+        mapping = []
+        for idx, slide in enumerate(skeleton):
+            plan_slide = assignments[idx]
+            self._clear_slide_sample(slide)
+            if plan_slide is None:
+                last = idx == target - 1
+                self._set_backup_slide(slide, idx + 1, last)
+                mapping.append({"slide": idx + 1, "role": roles[idx], "kind": "backup" if not last else "closing", "title": None})
+                continue
+            if idx == 0 and plan_slide.get("kind") == "title":
+                self._fill_title_slide(slide, plan_slide, idx + 1)
+            elif plan_slide.get("kind") == "title":
+                self._fill_title_slide(slide, plan_slide, idx + 1)
+            else:
+                self._fill_content_slide(slide, plan_slide, idx + 1)
+            self._set_notes(slide, plan_slide.get("notes", ""))
+            mapping.append(
+                {
+                    "slide": idx + 1,
+                    "role": roles[idx],
+                    "kind": plan_slide.get("kind"),
+                    "plan_role": _plan_role(plan_slide),
+                    "title": plan_slide.get("title"),
+                    "matched": roles[idx] == _plan_role(plan_slide),
+                }
+            )
+        self.template_info["edit_mapping"] = mapping
+        self.template_info["slides_after"] = len(self.prs.slides)
+        ensure_dir(self.output_path.parent)
+        self.prs.save(str(self.output_path))
+        if self.template_info_path:
+            write_json(self.template_info_path, self.template_info)
+        return {
+            "path": str(self.output_path),
+            "slides": len(self.prs.slides),
+            "mode": self._mode,
+            "template": self.template_info,
+            "warnings": self.warnings,
+            "bytes": self.output_path.stat().st_size if self.output_path.exists() else 0,
+        }
+
     # ------------------------------------------------------------------
     # Public build
     # ------------------------------------------------------------------
@@ -741,6 +952,8 @@ class DeckBuilder:
         self.open()
         assert self.prs is not None
         slides_plan = self.plan.get("slides", [])
+        if self._mode == "edit":
+            return self._build_from_starting_deck(slides_plan)
         for index, slide_plan in enumerate(slides_plan, start=1):
             if index == 1 and self.preserved_title_slide and self.prs.slides:
                 slide = self.prs.slides[0]

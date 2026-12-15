@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
+from .contract_utils import collect_contract_specs, get_path, is_empty_value, validate_json_schema
 from .util import read_json, write_json
 
 
@@ -22,62 +23,8 @@ def _check(checks: list[dict[str, Any]], name: str, ok: bool, detail: str = "", 
 
 
 def _collect_contract(output_contract: Any) -> tuple[list[str], list[str]]:
-    files: list[str] = []
-    fields: list[str] = []
-    if output_contract is None:
-        return files, fields
-    if isinstance(output_contract, list):
-        for item in output_contract:
-            if isinstance(item, str):
-                if re.search(r"\.(pptx|pdf|json|md|png|csv)$", item, re.I):
-                    files.append(item)
-                else:
-                    fields.append(item)
-        return files, fields
-    if not isinstance(output_contract, dict):
-        return files, fields
-    for key in ("files", "required_files", "artifacts", "deliverables", "outputs", "required_outputs"):
-        value = output_contract.get(key)
-        if isinstance(value, list):
-            for item in value:
-                if isinstance(item, str):
-                    files.append(item)
-                elif isinstance(item, dict):
-                    for k in ("path", "name", "file"):
-                        if isinstance(item.get(k), str):
-                            files.append(item[k])
-                            break
-        elif isinstance(value, dict):
-            for item in value.values():
-                if isinstance(item, str):
-                    files.append(item)
-                elif isinstance(item, dict):
-                    for k in ("path", "name", "file"):
-                        if isinstance(item.get(k), str):
-                            files.append(item[k])
-                            break
-    for key in ("fields", "required_fields", "result_fields", "schema_fields"):
-        value = output_contract.get(key)
-        if isinstance(value, list):
-            fields.extend(str(item) for item in value)
-        elif isinstance(value, dict):
-            fields.extend(str(item) for item in value.keys())
-    # A contract may itself be a flat field->description map.
-    if not files and not fields:
-        for key, value in output_contract.items():
-            if isinstance(value, (str, dict, list)):
-                fields.append(str(key))
-    return files, fields
-
-
-def _has_field(data: Any, field: str) -> bool:
-    if isinstance(data, dict):
-        if field in data:
-            return True
-        return any(_has_field(value, field) for value in data.values())
-    if isinstance(data, list):
-        return any(_has_field(value, field) for value in data)
-    return False
+    specs = collect_contract_specs(output_contract)
+    return specs["files"], specs["fields"]
 
 
 def validate_outputs(
@@ -101,16 +48,25 @@ def validate_outputs(
         _check(checks, "result uncertainty present", isinstance(result.get("uncertainty"), list), "")
 
     # Output contract
-    required_files, required_fields = _collect_contract(output_contract)
+    specs = collect_contract_specs(output_contract)
+    required_files = specs["files"]
+    required_fields = specs["fields"]
     missing_files = []
     for name in required_files:
         rel = name.replace("\\", "/").lstrip("./")
-        candidates = [output_dir / rel, output_dir / Path(rel).name]
-        if not any(path.exists() for path in candidates):
+        path = output_dir / rel
+        if not path.exists() or (path.is_file() and path.stat().st_size == 0):
             missing_files.append(name)
-    _check(checks, "output_contract files present", not missing_files, ", ".join(missing_files))
-    missing_fields = [field for field in required_fields if not _has_field(result, field)]
-    _check(checks, "output_contract fields present", not missing_fields, ", ".join(missing_fields))
+    _check(checks, "output_contract files present and non-empty", not missing_files, ", ".join(missing_files))
+    missing_fields = []
+    for field in specs["required_paths"]:
+        found, value = get_path(result, field)
+        if not found or is_empty_value(value):
+            missing_fields.append(field)
+    _check(checks, "output_contract required paths non-empty", not missing_fields, ", ".join(missing_fields))
+    if specs["schema"] is not None:
+        schema_errors = validate_json_schema(result, specs["schema"], "$", specs["schema"])
+        _check(checks, "result matches output_contract schema", not schema_errors, " | ".join(schema_errors[:20]))
 
     # PPTX
     pptx_candidates = list(output_dir.glob("*.pptx"))
@@ -184,7 +140,7 @@ def validate_outputs(
         _check(checks, "evidence map present", False)
 
     # Template preservation
-    if template_info and template_info.get("mode") in {"template", "adapt"}:
+    if template_info and template_info.get("mode") in {"template", "adapt", "edit"}:
         try:
             from pptx import Presentation
 
@@ -206,6 +162,13 @@ def validate_outputs(
                 str(prs.slide_width) == str(template_info.get("slide_width")),
                 f"{prs.slide_width} vs {template_info.get('slide_width')}",
             )
+            if template_info.get("mode") == "edit" and template_info.get("slides_before"):
+                _check(
+                    checks,
+                    "starting deck slide count preserved",
+                    int(template_info.get("slides_before")) == slide_count,
+                    f"{template_info.get('slides_before')} vs {slide_count}",
+                )
         except Exception as exc:
             _check(checks, "template layouts preserved", False, str(exc), severity="warning")
 

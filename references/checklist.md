@@ -3,6 +3,11 @@
 ## Contract
 
 - [ ] `result.json` exists, parses, and has `case_id`, `status`, `summary`.
+- [ ] If `output_contract` is a JSON Schema, `result.json` satisfies
+      `type`/`required`/`properties`/`items`/`enum`.
+- [ ] Required paths are exact (top-level or dotted), not merely found
+      somewhere in a nested object.
+- [ ] Required fields are non-null, non-empty, and not placeholder strings.
 - [ ] Every file listed in the case `output_contract.files` exists.
 - [ ] Every field listed in `output_contract.fields` is present at the top
       level or under `result.json.artifacts`.
@@ -13,6 +18,8 @@
 
 - [ ] PPTX opens with python-pptx.
 - [ ] Slide count is within the case cap.
+- [ ] In `edit` mode, slide count/order and page roles of the starting deck are
+      preserved; `template_report.json.edit_mapping` records each mapping.
 - [ ] Every slide has a title.
 - [ ] Every slide has speaker notes.
 - [ ] No “TODO/TBD/Lorem ipsum/Click to add” text.

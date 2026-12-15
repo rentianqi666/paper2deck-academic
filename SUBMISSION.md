@@ -14,10 +14,20 @@
 
 ## 好作品：一个可加载、可运行、可复核的 Skill
 
-`paper2deck-academic` 是一个纯文本 Skill，核心入口只有一条命令：
+`paper2deck-academic` 是一个纯文本 Skill。首版（attempt 161973）在平台得到
+**74/100**，低于同题公开样本（100 条）的最低值 76；两份评审意见都指出三个
+系统性缺口：**叙事交给规则截取、starting deck 只保留封面重建、输出契约校验
+过宽**。当前 V2 按这三项重做，核心入口改为两段式：
 
 ```bash
-python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/output
+# 1) 抽取证据 + 生成规划 brief / worksheet
+python /skills/weekly-skill/scripts/paper2deck.py \
+  --stage extract --input /input --output /app/output
+# 2) Agent 用一次 LLM 调用重写 /app/output/plan.json 的 claim/bullets/notes
+# 3) 构建、渲染、验收
+python /skills/weekly-skill/scripts/paper2deck.py \
+  --stage build --input /input --output /app/output \
+  --plan /app/output/plan.json
 ```
 
 它做四件事：
@@ -28,10 +38,13 @@ python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/o
 2. **证据化抽取**：从 PDF/DOCX/TEX/文本中抽取章节、图表标题、页级引文、
    数字索引；图表按 caption 区域裁成证据图。抽取层按 PyMuPDF → Poppler →
    pypdf 降级，缺工具时如实记录限制，不补造内容。
-3. **页级规划与构建**：生成 claim-first 的 `plan.json`，每页 2–4 条短 bullet，
-   每条有 page/section/figure/table/number 证据；按模板 layout/placeholder
-   构建可编辑 PPTX，保留 master、主题、页脚、logo、页码；没有模板时使用干净
-   的 16:9 学术主题。
+3. **页级规划与构建**：`--stage extract` 输出 `paper_digest.json`、
+   `plan_request.json`（约束 + 唯一允许的证据目录）和 `plan_worksheet.md`；
+   Agent 用一次 LLM 调用把 draft 改写成 claim-first 的 `plan.json`，脚本只做
+   校验、模板、渲染和证据；规则 planner 保留为 `auto_fallback`。
+   构建时保留 master、主题、页脚、logo、页码；没有模板时使用干净的 16:9
+   学术主题；有 `starting_deck` 时进入 `edit` 模式，保留页数、页序、页面角色
+   和样张图形，按角色映射填充，不再只保留封面重建。
 4. **渲染与验收**：LibreOffice（Windows 下可用 PowerPoint COM）导出 PDF，
    再导出 PNG 和 contact sheet；检查页数、标题、备注、占位符、数字可追溯性、
    图形边界、字体嵌入和 contract 文件，写出 `result.json`、`evidence_map.json`、
@@ -40,19 +53,26 @@ python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/o
 关键设计：
 
 - **页级证据映射**：每页的 claim、bullet、figure/table、number 都能回到 PDF
-  的具体页码和原句；`evidence_map.json` 是独立的审计文件。
+  的具体页码和原句；`evidence_map.json` 记录 `slide_id`/`claim_id`/
+  `source_file`/`source_page`/`quote`/`figure_bbox`/`support_type` 等独立审计
+  字段。
 - **数字保真**：页面上每个数字都会在论文数字索引/页文本中回查；查不到就
   标为 unverified，不静默改写单位或数值。
 - **模板约束**：按 placeholder 类型选 layout；显式写 `left/top/width/height`，
-  避免继承 `<a:off>/<a:ext>` 导致的零宽文本框；保留模板页脚/logo。
-- **备注与页面分离**：备注写“过渡 / 强调 / 可能被问 / 边界”，不复述 bullet。
+  避免继承 `<a:off>/<a:ext>` 导致的零宽文本框；保留模板页脚/logo；starting
+  deck 用角色匹配（title/background/method/setup/results/discussion/conclusion）
+  编辑原页，溢出内容优先使用未使用的 generic/backup 页，不抢占稀缺方法/结果页。
+- **输出契约**：支持 `files`/`fields` 以及 JSON Schema 的 `required`/
+  `properties`/`items`/`enum`/`allOf`/`anyOf`/`oneOf`/本地 `$ref`；按精确路径
+  检查类型、占位值、空容器、文件存在性，不再用 basename 回退或递归猜测。
+- **备注与页面分离**：备注写“过渡 / 证据解释 / 限定 / 下一页”，引用来源页
+  原句而不是复述 bullet。
 - **诚实降级**：加密/扫描 PDF、无渲染器、模板损坏、页数上限过小都有明确的
   `partial`/`failed` 状态和 `uncertainty`，不伪造软件状态或科学数据。
 
-可选的两遍法：先跑自动计划保底，再基于 `paper_digest.json` 编辑
-`plan.json`（schema 在 `references/slide-plan-schema.md`），用
-`--plan` 重建。自动计划是抽取式的、保守的；它不会为了好看而编造论文没有的
-结论。
+如果 Agent 没有时间写 plan，`--stage auto` 仍会产出完整 deck，并在
+`result.json.plan_source` 标为 `auto_fallback`；它不会为了好看而编造论文没有的
+结论，但不应作为质量优先路径。
 
 ## 好效果：本地可复现的对照与验收
 
@@ -62,8 +82,11 @@ python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/o
 | 本地案例 | 结果 |
 |---|---|
 | 英文 arXiv PDF（Attention Is All You Need，12 页上限） | 12 页可编辑 PPTX；PDF 12 页；12 张 PNG；evidence errors 0；validation pass |
-| 模板 + starting deck（样例文本清理） | 10 页；模板 layouts/size 保留；样例 SAMPLE 文本未泄漏；validation pass |
+| 模板 + starting deck（10 页固定骨架，样例文本清理） | 10 页；页数/页序/样张图形保留；SAMPLE 文本未泄漏；角色映射报告写入 template_report；validation pass |
+| 固定 10 页骨架 + 角色映射 | 精确角色（title/background/question/method/method-detail/setup/results/limitations/conclusion）优先落到原页；contributions/references 等溢出内容落到未使用的 discussion 页；不删页 |
 | 仅模板（无 starting deck） | 8 页；模板 layouts/size 保留；validation pass |
+| JSON Schema 输出契约（required/properties/items） | 8 页；schema 校验 pass；evidence_summary/slide_plan 等字段落位 |
+| 两段式 extract → 手改 plan → build | 8 页；plan_source=custom_or_llm；validation pass |
 | 中文 Markdown 论文（10 页上限） | 10 页；中文标题/备注/字体；数字 86.4% 可追溯；validation pass |
 | DOCX 论文 | 8 页；validation pass |
 | LaTeX 源文件 | 8 页；validation pass |
@@ -83,9 +106,11 @@ python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/o
 4. 版面合规：是否保留模板 master/页脚、是否溢出、是否能打开/播放/编辑；
 5. 端到端耗时与人工修改页数。
 
-本 Skill 的预期优势是 3/4/5 项：抽取式流水线把“找证据、回查数字、按模板
-排版、导出验收”变成确定性步骤，减少基础 Agent 常见的图表错位、数字改写、
-模板覆盖和导出崩版；代价是自动叙事偏保守，需要可选的 plan 精修。
+本 Skill 的预期优势是 3/4/5 项：确定性流水线把“找证据、回查数字、按模板
+编辑/排版、导出验收”变成可复核步骤，减少基础 Agent 常见的图表错位、数字改写、
+模板覆盖和导出崩版；叙事由 Agent 的一次 LLM 规划完成，避免规则截句与
+“标签式标题”。首版 74 分的三个缺口已按评审意见改为上述三项，V2 的新分数以
+平台实际评分为准，本文件不声称已完成提分。
 
 ## 资源与可复用性
 
@@ -93,7 +118,8 @@ python /skills/weekly-skill/scripts/paper2deck.py --input /input --output /app/o
   render/evidence/validate/contract 分层。
 - `references/`：plan schema、evidence schema、模板指南、失败模式、验收清单。
 - `examples/`：合成演示论文、case、reviewed plan；明确标注“非真实科研结果”。
-- `SKILL.md`：Agent 加载后可直接照做的单命令路径、异常处理和边界说明。
+- `SKILL.md`：Agent 加载后可直接照做的两段式路径（extract → LLM plan →
+  build）、异常处理和边界说明。
 
 所有提交文件均为 UTF-8 文本；无二进制、无凭证、无正式测试答案。
 

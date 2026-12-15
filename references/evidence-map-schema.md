@@ -25,6 +25,8 @@ quote, and every number without opening the PDF.
   "slides": [
     {
       "slide": 5,
+      "slide_id": "slide_05",
+      "claim_id": "claim_05",
       "kind": "results",
       "title": "Results: 28.4 BLEU on WMT 2014 EN-DE",
       "claim": "The method improves the main metric.",
@@ -33,8 +35,19 @@ quote, and every number without opening the PDF.
           "kind": "table",
           "label": "Table 2",
           "page": 8,
+          "source_file": "paper.pdf",
+          "source_page": 8,
           "quote": "Table 2: ...",
+          "quote_bbox": null,
+          "figure_label": "Table 2",
+          "figure_bbox": [50, 120, 560, 420],
+          "value": null,
+          "unit": null,
+          "condition": "Caption ...",
+          "scope": "Results: 28.4 BLEU on WMT 2014 EN-DE",
+          "uncertainty": null,
           "verified": true,
+          "support_type": "direct",
           "note": "",
           "asset": "assets/table-2.png",
           "caption": "..."
@@ -43,9 +56,14 @@ quote, and every number without opening the PDF.
       "numbers": [
         {
           "token": "28.4 BLEU",
+          "value": "28.4",
+          "unit": "bleu",
           "verified": true,
           "page": 8,
-          "source_quote": "Our model achieves 28.4 BLEU ..."
+          "source_file": "paper.pdf",
+          "source_quote": "Our model achieves 28.4 BLEU ...",
+          "condition": "Our model achieves 28.4 BLEU ...",
+          "support_type": "direct"
         }
       ],
       "speaker_notes": "...",
@@ -68,6 +86,7 @@ quote, and every number without opening the PDF.
 | Number trace | Every numeric token on a slide is looked up; unverified numbers are warnings |
 | Prose figure ref | `Figure N`/`Table N` mentioned in a bullet must exist |
 | Slide coverage | Every slide must have at least one source |
+| Support type | Direct/indirect/context-only/unverified is recorded per source |
 
 Errors block `complete` status; warnings are allowed but listed in
 `validation.json` and `run_report.md`.

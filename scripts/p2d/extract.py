@@ -1272,12 +1272,13 @@ def extract_paper(path: Path, assets_dir: Optional[Path] = None) -> Paper:
     return paper
 
 
-def save_digest(paper: Paper, output_dir: Path, max_sentences: int = 12) -> dict[str, Any]:
+def save_digest(paper: Paper, output_dir: Path, max_sentences: int = 8) -> dict[str, Any]:
     digest = paper.to_digest()
     # Keep the digest compact enough for an agent to read in one request.
     for section in digest["sections"]:
         section["sentences"] = section["sentences"][:max_sentences]
-        section["paragraphs"] = section["paragraphs"][:6]
-    digest["numeric_index"] = digest["numeric_index"][:200]
+        section["paragraphs"] = section["paragraphs"][:4]
+    digest["numeric_index"] = digest["numeric_index"][:120]
+    digest["references"] = digest["references"][:20]
     write_json(output_dir / "paper_digest.json", digest)
     return digest

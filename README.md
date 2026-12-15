@@ -12,9 +12,21 @@ rendered PDF/PNG preview plus a machine-checkable `result.json`.
 ## Quick start
 
 ```bash
-python scripts/paper2deck.py --input /input --output /app/output
+# 1) extract evidence + a draft plan/worksheet
+python scripts/paper2deck.py --stage extract --input /input --output /app/output
+
+# 2) rewrite /app/output/plan.json: claim-first titles, grounded bullets, notes
+
+# 3) build + render + validate
+python scripts/paper2deck.py --stage build --input /input --output /app/output \
+  --plan /app/output/plan.json
 python scripts/validate_deck.py --output /app/output
 ```
+
+The two-stage path is the default because the task compares a Skill Agent with a
+base Agent: the LLM should write the narrative, while the script owns evidence,
+template constraints, rendering, and validation. A one-command fallback
+`--stage auto` still exists and is marked `plan_source: auto_fallback`.
 
 With no arguments the CLI reads `/input` and writes `/app/output`. Inputs are
 discovered from `case.json`; if it is absent, the largest PDF is the paper and
@@ -31,6 +43,8 @@ the PPTX with the most layouts is the template.
 │   └── contact-sheet.png           one-page visual check
 ├── plan.json                       slide claims, bullets, evidence, notes
 ├── paper_digest.json               compact extracted paper structure
+├── plan_request.json               constraints + allowed evidence catalog
+├── plan_worksheet.md               slide-by-slide claim worksheet
 ├── evidence_map.json / .md         page-level evidence + fidelity checks
 ├── speaker_notes.md                notes in presentation order
 ├── result.json                     status, artifacts, sources, uncertainty
@@ -46,38 +60,45 @@ the PPTX with the most layouts is the template.
    audience/time/slide cap, and the original `output_contract`.
 2. **Extraction** (`p2d/extract.py`): PDF text blocks (PyMuPDF → Poppler → pypdf),
    section headings, figure/table captions, numeric claims, page hashes.
-3. **Planning** (`p2d/plan.py`): claim-first outline with required core sections,
-   slide cap, visual selection, page/quote evidence, and speaker notes.
+3. **Planning** (`p2d/plan.py`): `--stage extract` produces the evidence catalog
+   and draft; the LLM rewrites claim-first titles/bullets/notes; the rule
+   planner remains a safe fallback.
 4. **Deck building** (`p2d/deck.py`): uses template layouts/placeholders, writes
    all four geometry values, preserves master/footer/theme, records the layout
-   inventory. No template → clean 16:9 academic fallback.
+   inventory. A starting deck is edited in place (page count/order/roles
+   preserved) instead of being deleted. No template → clean 16:9 fallback.
 5. **Rendering** (`p2d/render.py`): LibreOffice (or PowerPoint COM on Windows) →
    PDF → PNG + contact sheet; page-count, font, and bounds checks.
-6. **Evidence + validation** (`p2d/evidence.py`, `p2d/validate.py`): numeric
-   trace, citation/label checks, notes/title/placeholder checks, contract checks.
+6. **Evidence + validation** (`p2d/evidence.py`, `p2d/contract_utils.py`,
+   `p2d/validate.py`): numeric trace, support types, JSON-Schema/nested-path
+   contract checks, value semantics, notes/title/placeholder checks.
 
 ## Template behavior
 
 - Picks layouts by placeholder ownership, not by hard-coded layout index.
 - Preserves the template's slide size, masters, layouts, theme, footer, logo, and
   slide-number placeholders.
-- When a starting deck is supplied, keeps its cover design, removes sample body
-  copy, and rebuilds the content pages.
+- When a starting deck is supplied, switches to `edit` mode: keeps page count,
+  page order, page roles, sample-page graphics, and fills the existing
+  placeholders by role. Exact role matches are reserved first.
 - If a placeholder inherits `<a:off>`/`<a:ext>`, the builder writes explicit
   offsets and extents; this avoids the zero-width text column that PowerPoint
   renders when only one geometry value is set.
 
-## Optional plan refinement
+## Narrative planning (default)
 
-The automatic plan is deliberately extractive: it prefers a grounded fact over a
-prettier sentence that might be unsupported. To improve narrative quality, edit
-`plan.json` and rebuild:
+`--stage extract` creates `plan_request.json` (constraints + allowed evidence)
+and `plan_worksheet.md`. Rewrite `plan.json`, then build:
 
 ```bash
-python scripts/paper2deck.py --input /input --output /app/output --plan /app/output/plan.json
+python scripts/paper2deck.py --stage build --input /input --output /app/output \
+  --plan /app/output/plan.json
 ```
 
 Schema: [`references/slide-plan-schema.md`](references/slide-plan-schema.md).
+Prompt template and examples: [`references/llm-planning.md`](references/llm-planning.md).
+The automatic planner is only the fallback: it is extractive and cannot replace
+the LLM's structural rewrite.
 
 ## Requirements
 
@@ -107,8 +128,8 @@ checks, not official benchmark results.
 
 ## Known limits
 
-- Auto-planning is extractive and does not translate; write a `plan.json` for a
-  translated or more polished narrative.
+- Auto-planning is the fallback and does not translate; write a `plan.json` for
+  the normal narrative or a translated version.
 - Figure crops are page-region images and may include adjacent whitespace.
 - Rendering checks are structural, not a human aesthetic review.
 - No renderer → editable PPTX is still produced, but status is `partial`.

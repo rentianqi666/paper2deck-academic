@@ -155,6 +155,34 @@ def _title_clause(text: str, limit: int = 78) -> str:
     return " ".join(words).rstrip(" ,;:.") or text
 
 
+def _claim_from_bullet(bullet: str, limit: int = 82) -> str:
+    """Turn an extracted sentence into a compact claim-like title."""
+    text = one_line(bullet).rstrip(".")
+    text = re.sub(r"^We propose\b", "The paper proposes", text, flags=re.I)
+    text = re.sub(r"^We present\b", "The paper presents", text, flags=re.I)
+    text = re.sub(r"^We presented\b", "The paper presents", text, flags=re.I)
+    text = re.sub(r"^We show\b", "The paper shows", text, flags=re.I)
+    text = re.sub(r"^We introduce\b", "The paper introduces", text, flags=re.I)
+    text = re.sub(r"^Our model achieves\b", "The model reaches", text, flags=re.I)
+    text = re.sub(r"^We trained on\b", "Training uses", text, flags=re.I)
+    text = re.sub(r"^This section describes\b.*", "", text, flags=re.I)
+    replacements = [
+        (r"\bare based on\b", "rely on"),
+        (r"\bis based on\b", "relies on"),
+        (r"\bfollows this overall architecture using\b", "uses"),
+        (r"\bis composed of\b", "consists of"),
+        (r"\bwere trained on\b", "training uses"),
+        (r"\bWe trained on\b", "training uses"),
+        (r"\bachieves\b", "reaches"),
+        (r"\bthat include\b", "with"),
+    ]
+    for pattern, replacement in replacements:
+        text = re.sub(pattern, replacement, text, flags=re.I)
+    text = re.sub(r"^The dominant\s+", "", text, flags=re.I)
+    text = _title_clause(text, limit)
+    return (text[:1].upper() + text[1:]) if text else text
+
+
 def _readable_bullet(text: str) -> bool:
     """Reject table dumps and sentence fragments that should not be bullet text."""
     text = one_line(text)
@@ -311,7 +339,11 @@ def _headline_result(paper: Paper) -> tuple[str, Optional[dict[str, Any]]]:
     if metric_match:
         unit = metric_match.group(2)
         joiner = "" if unit == "%" else " "
-        return f"{metric_match.group(1)}{joiner}{unit} in the main evaluation", best
+        base = f"{metric_match.group(1)}{joiner}{unit}"
+        context_match = re.search(r"\bon\s+(?:the\s+)?([A-Z][^,.;]{3,80})", sentence)
+        if context_match:
+            return f"{base} on {clip_text(context_match.group(1), 55)}", best
+        return f"{base} in the main evaluation", best
     return clip_text(sentence, 90), best
 
 
@@ -428,6 +460,44 @@ def _evidence_section(paper: Paper, key: str, page: Optional[int] = None) -> Opt
     }
 
 
+def _evidence_for_bullet(paper: Paper, bullet: str) -> Optional[dict[str, Any]]:
+    """Find the sentence that actually supports an auto-plan bullet."""
+    key = text_key(bullet)
+    if len(key) < 18:
+        return None
+    best = None
+    best_len = 0
+    for section in paper.sections:
+        if section.key in {"references", "appendix"}:
+            continue
+        for sentence in section.sentences:
+            sentence_key = text_key(sentence)
+            if not sentence_key:
+                continue
+            if key in sentence_key or sentence_key in key:
+                if len(sentence_key) > best_len:
+                    best = (section, sentence)
+                    best_len = len(sentence_key)
+    if best is not None:
+        section, sentence = best
+        return {
+            "kind": "section",
+            "label": section.heading,
+            "page": section.start_page,
+            "quote": clip_text(sentence, 240),
+        }
+    for figure in paper.figures:
+        figure_key = text_key(figure.quote or figure.caption)
+        if key and (key in figure_key or figure_key in key):
+            return {
+                "kind": figure.kind,
+                "label": figure.label,
+                "page": figure.page,
+                "quote": clip_text(figure.quote or figure.caption, 240),
+            }
+    return None
+
+
 def _number_evidence(paper: Paper, bullets: list[str]) -> list[dict[str, Any]]:
     from .util import NUMBER_RE
 
@@ -490,6 +560,45 @@ def _notes(
         qa = f"If asked for evidence: point to {source_text}; the exact quote is in the evidence map."
         scope = "Scope: only claims stated in the paper; do not add numbers that are not on the cited page."
     return "\n".join([transition, key, qa, scope])
+
+
+def _finalize_notes(slides: list[dict[str, Any]], language: str, total: int) -> None:
+    """Replace formulaic notes with evidence-aware transition/qualification text."""
+    for index, slide in enumerate(slides):
+        prev_title = slides[index - 1].get("title", "") if index > 0 else ""
+        next_title = slides[index + 1].get("title", "") if index + 1 < len(slides) else ""
+        claim = slide.get("title", "")
+        evidence = [item for item in slide.get("evidence", []) if item]
+        source = evidence[0] if evidence else {}
+        label = source.get("label", "source")
+        page = source.get("page", "?")
+        quote = clip_text(source.get("quote", ""), 150)
+        kind = slide.get("kind", "content")
+        if language == "zh":
+            transition = "开场：先说明本页要回答的问题。" if index == 0 else f"过渡：从「{clip_text(prev_title, 50)}」转到本页——{claim}。"
+            explanation = f"证据：{label}（p. {page}）原文：{quote}" if quote else f"证据：{label}（p. {page}）。"
+            if kind == "results":
+                qualification = "限定：只引用来源页上的数字、单位与比较对象；不把本页结果外推到未测试任务。"
+            elif kind == "limitations":
+                qualification = "限定：这些是作者明确承认的边界，不把未测试设置说成结论。"
+            elif kind == "method":
+                qualification = "限定：方法细节来自论文；未在本页展开公式或实现细节。"
+            else:
+                qualification = "限定：本页只陈述能在来源页核对的事实；冲突时回到 evidence_map.json。"
+            nxt = f"下一页：{clip_text(next_title, 60)}。" if next_title else "收束：进入提问与补充证据。"
+        else:
+            transition = "Open by framing the question this slide answers." if index == 0 else f"Transition: from {clip_text(prev_title, 60)} to {claim}."
+            explanation = f"Evidence: {label} (p. {page}) — {quote}" if quote else f"Evidence: {label} (p. {page})."
+            if kind == "results":
+                qualification = "Qualification: keep the exact metric, unit, and comparison from the cited page; do not generalize beyond the tested setting."
+            elif kind == "limitations":
+                qualification = "Qualification: these are limits the paper states; do not present untested settings as conclusions."
+            elif kind == "method":
+                qualification = "Qualification: the method description follows the paper; formulas and implementation details are not expanded here."
+            else:
+                qualification = "Qualification: only facts verifiable on the cited page are claimed; resolve conflicts through evidence_map.json."
+            nxt = f"Next: {clip_text(next_title, 70)}." if next_title else "Close and open the floor for questions."
+        slide["notes"] = "\n".join([transition, explanation, qualification, nxt])
 
 
 def _slide(
@@ -606,6 +715,12 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         bullets = unique([b for b in bullets if b and _readable_bullet(b)])[:4]
         if not bullets and not visual:
             return
+        bullet_sources = []
+        for bullet in bullets:
+            bullet_evidence = _evidence_for_bullet(paper, bullet)
+            if bullet_evidence:
+                bullet_sources.append(bullet_evidence)
+        evidence = bullet_sources + list(evidence)
         visual_dict = _visual_dict(visual)
         if visual:
             used_visuals.add(visual.label.lower())
@@ -624,7 +739,12 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         for item in evidence:
             if not item:
                 continue
-            key = (item.get("kind"), item.get("label"), item.get("page"))
+            key = (
+                item.get("kind"),
+                item.get("label"),
+                item.get("page"),
+                text_key(item.get("quote", ""))[:80],
+            )
             if key in seen:
                 continue
             seen.add(key)
@@ -652,9 +772,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             candidates = abstract_sents[:2] + intro_sents[:2]
         bullets = [_bullet(s) for s in candidates[:3]]
         problem = bullets[0].rstrip(".") if bullets else f"The paper studies {short_title(title, 70)}"
+        motivation_claim = _claim_from_bullet(problem, 90)
         add_slide(
             "motivation",
-            T(f"问题：{_title_clause(problem, 70)}", f"Why it matters: {_title_clause(problem, 78)}"),
+            T(motivation_claim, motivation_claim),
             bullets,
             [_evidence_section(paper, "intro") or _evidence_section(paper, "abstract")],
             _visual_for(paper, "motivation", used_visuals),
@@ -671,8 +792,8 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         add_slide(
             "question",
             T(
-                f"研究问题：{clip_text(q.rstrip('?？'), 70)}？",
-                f"Research question: {clip_text(q.rstrip('?？'), 80)}?",
+                f"{clip_text(q.rstrip('?？'), 75)}？",
+                f"{clip_text(q.rstrip('?？'), 85)}?",
             ),
             [b for b in bullets if b],
             [_evidence_section(paper, "abstract"), _evidence_section(paper, "intro")],
@@ -687,7 +808,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             bullets.append(_bullet(f"The paper introduces {method} and evaluates it on the target task."))
         add_slide(
             "contributions",
-            T(f"论文贡献：{clip_text(method, 50)}", f"What the paper contributes: {clip_text(method, 55)}"),
+            T(
+                _claim_from_bullet(bullets[0], 88) if bullets else f"论文贡献：{clip_text(method, 50)}",
+                _claim_from_bullet(bullets[0], 88) if bullets else f"What the paper contributes: {clip_text(method, 55)}",
+            ),
             bullets,
             [_evidence_section(paper, "intro"), _evidence_section(paper, "abstract")],
             None,
@@ -728,9 +852,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         bullets = unique([b for b in bullets if b])
         if len(bullets) < 2:
             bullets += [_bullet(s) for s in abstract_sents if "propose" in s.lower() or "method" in s.lower()][:2]
+        method_claim = _claim_from_bullet(bullets[0], 88) if bullets else f"{method}"
         add_slide(
             "method",
-            T(f"方法：{method}", f"Method: {method}"),
+            T(method_claim, method_claim),
             bullets,
             [_evidence_section(paper, "method"), _evidence_section(paper, "abstract")],
             _visual_for(paper, "method", used_visuals),
@@ -750,9 +875,14 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             if first:
                 bullets.append(_bullet(f"{section.heading}: {first}"))
         if bullets:
+            components = ", ".join(section.heading for section in subsections[:3])
+            method_detail_claim = T(
+                f"{method} 组合 {components}" if components else f"{method} 的关键组成",
+                f"{method} combines {components}" if components else f"How {method} works",
+            )
             add_slide(
                 "method_detail",
-                T(f"{method} 的关键组成", f"How {method} works: key components"),
+                method_detail_claim,
                 bullets,
                 [_evidence_section(paper, "method")],
                 _visual_for(paper, "method_detail", used_visuals),
@@ -768,15 +898,16 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         )
         if not candidates:
             candidates = setup_sents[:3]
-        bullets = [_bullet(s) for s in candidates[:3]]
+        bullets = [b for b in (_bullet(s) for s in candidates[:3]) if b and _readable_bullet(b)]
         if not bullets:
             bullets = [
                 "The paper reports its evaluation protocol, datasets, and comparison baselines in the experimental section.",
                 "Metrics and implementation details are taken from the source PDF, not reconstructed.",
             ]
+        setup_claim = _claim_from_bullet(bullets[0], 92) if bullets else T("实验设置", "Evaluation setup")
         add_slide(
             "setup",
-            T("实验设置：数据、指标与基线", "Evaluation setup: data, metrics, and baselines"),
+            T(setup_claim, setup_claim),
             bullets,
             [_evidence_section(paper, "setup")],
             _visual_for(paper, "setup", used_visuals),
@@ -791,12 +922,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             bullets.append(_bullet(item["sentence"]))
         if not bullets:
             bullets = [_bullet(s) for s in _all_sentences(paper, ("results", "abstract"))[:3]]
+        headline_claim = clip_text(headline.replace(" in the main evaluation", ""), 88)
         add_slide(
             "results",
-            T(
-                f"结果：{clip_text(headline.replace(' in the main evaluation', ''), 70)}",
-                f"Results: {clip_text(headline, 85)}",
-            ),
+            T(headline_claim, headline_claim),
             bullets,
             [_evidence_section(paper, "results")],
             _visual_for(paper, "results", used_visuals),
@@ -811,9 +940,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             limit=4,
         )
         if candidates:
+            ablation_claim = _claim_from_bullet(_bullet(candidates[0]), 88)
             add_slide(
                 "ablation",
-                T("消融实验：哪些组件带来收益", "Ablation: which components drive the gains"),
+                T(ablation_claim, ablation_claim),
                 [_bullet(s) for s in candidates[:3]],
                 [_evidence_section(paper, "analysis"), _evidence_section(paper, "results")],
                 _visual_for(paper, "ablation", used_visuals),
@@ -823,12 +953,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
     if "analysis" in selected:
         candidates = _all_sentences(paper, ("analysis",))[:5]
         if candidates:
+            analysis_claim = _claim_from_bullet(_bullet(candidates[0]), 88)
             add_slide(
                 "analysis",
-                T(
-                    f"分析：{clip_text(analysis_section.heading if analysis_section else '补充证据', 55)}",
-                    f"Analysis: {clip_text(analysis_section.heading if analysis_section else 'additional evidence', 70)}",
-                ),
+                T(analysis_claim, analysis_claim),
                 [_bullet(s) for s in candidates[:3]],
                 [_evidence_section(paper, "analysis")],
                 _visual_for(paper, "analysis", used_visuals),
@@ -843,13 +971,14 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
                 (r"future work", r"plan to", r"remains? (?:unclear|open|unknown)", r"cannot", r"does not"),
                 limit=1,
             )
-            candidates = future + [
+            candidates = [
                 "The paper does not report a dedicated limitations section; scope is inferred from the evaluation setting.",
                 "Claims are limited to the datasets, metrics, and model sizes actually evaluated in the paper.",
-            ]
+            ] + future
+        limitation_claim = _claim_from_bullet(_bullet(candidates[0]), 88)
         add_slide(
             "limitations",
-            T("局限与结论边界", "Limitations and scope of the claims"),
+            T(limitation_claim, limitation_claim),
             [_bullet(s) for s in candidates[:3]],
             [_evidence_section(paper, "limitations") or _evidence_section(paper, "conclusion")],
             None,
@@ -872,9 +1001,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
         if not bullets:
             bullets = [_bullet(item["sentence"]) for item in _result_numbers(paper)[4:8]]
         if bullets:
+            detail_claim = _claim_from_bullet(bullets[0], 88)
             add_slide(
                 "results_detail",
-                T("补充结果与稳健性检查", "Additional results and robustness checks"),
+                T(detail_claim, detail_claim),
                 bullets[:3],
                 [_evidence_section(paper, "results"), _evidence_section(paper, "analysis")],
                 _visual_for(paper, "results_detail", used_visuals),
@@ -908,9 +1038,10 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
             candidates = _all_sentences(paper, ("abstract",))[-2:]
         if not candidates:
             candidates = [f"{method} is the paper's main contribution, evaluated on the reported tasks."]
+        conclusion_claim = _claim_from_bullet(_bullet(candidates[0]), 88)
         add_slide(
             "conclusion",
-            T("要点总结", "Takeaways"),
+            T(conclusion_claim, conclusion_claim),
             [_bullet(s) for s in candidates[:3]],
             [_evidence_section(paper, "conclusion") or _evidence_section(paper, "abstract")],
             None,
@@ -1035,6 +1166,8 @@ def build_plan(paper: Paper, case: CaseSpec) -> dict[str, Any]:
     uncertainty.append(
         "The automatic narrative is extractive; claim wording and speaker emphasis should be reviewed against the cited page."
     )
+
+    _finalize_notes(slides, language, max_slides)
 
     plan = {
         "schema_version": SCHEMA_VERSION,

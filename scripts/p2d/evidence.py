@@ -69,8 +69,19 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
                 "kind": kind,
                 "label": label,
                 "page": page,
+                "source_file": paper.source.name,
+                "source_page": page,
                 "quote": quote,
+                "quote_bbox": None,
                 "verified": True,
+                "support_type": "context_only" if kind == "page" else "direct",
+                "figure_label": label if kind in {"figure", "table"} else None,
+                "figure_bbox": None,
+                "value": None,
+                "unit": None,
+                "condition": None,
+                "scope": slide.get("title", ""),
+                "uncertainty": None,
                 "note": "",
             }
             if kind in {"figure", "table"}:
@@ -81,6 +92,8 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
                 else:
                     source["asset"] = figure.asset
                     source["caption"] = figure.caption
+                    source["figure_bbox"] = list(figure.bbox) if figure.bbox else None
+                    source["figure_page"] = figure.page
                     if figure.page != page:
                         warnings.append(f"{label} page {page} != detected page {figure.page}")
                         source["note"] = f"caption detected on page {figure.page}"
@@ -88,23 +101,36 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
                 if label.lower() not in section_labels:
                     warnings.append(f"section label not found: {label}")
                     source["verified"] = False
+                    source["support_type"] = "unverified"
                 if quote and text_key(quote) and text_key(quote) not in paper_key:
                     # Allow quotes that are a caption or a heading.
                     if not any(text_key(quote) in text_key(f.quote) for f in paper.figures):
                         warnings.append(f"section quote not found verbatim on p.{page}")
                         source["note"] = "quote not found verbatim; check page/caption"
+                        source["support_type"] = "indirect"
             elif kind == "number":
                 found = _find_number(paper, label)
                 if not found:
                     errors.append(f"number not found in paper: {label}")
                     source["verified"] = False
+                    source["support_type"] = "unverified"
                 else:
                     source["page"] = found.get("page", page)
+                    source["source_page"] = source["page"]
                     source["quote"] = found.get("sentence", quote)
+                    source["condition"] = clip_text(found.get("sentence", ""), 300)
+                    value, unit = canonical_number(label)
+                    source["value"] = value
+                    source["unit"] = unit
             elif kind == "page":
                 if isinstance(page, int) and not (1 <= page <= paper.page_count):
                     errors.append(f"page {page} outside 1..{paper.page_count}")
                     source["verified"] = False
+                    source["support_type"] = "unverified"
+            if not source["verified"]:
+                source["support_type"] = "unverified"
+            if kind == "figure" or kind == "table":
+                source["condition"] = source.get("caption", "")
             sources.append(source)
 
         # Every numeric token on the slide must be traceable.
@@ -115,9 +141,14 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
             numbers.append(
                 {
                     "token": token,
+                    "value": canonical_number(token)[0],
+                    "unit": canonical_number(token)[1],
                     "verified": bool(found),
                     "page": found.get("page") if found else None,
+                    "source_file": paper.source.name,
                     "source_quote": clip_text(found.get("sentence", ""), 260) if found else "",
+                    "condition": clip_text(found.get("sentence", ""), 260) if found else "",
+                    "support_type": "direct" if found else "unverified",
                 }
             )
             if not found:
@@ -131,6 +162,8 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
 
         entry = {
             "slide": index,
+            "slide_id": f"slide_{index:02d}",
+            "claim_id": f"claim_{index:02d}",
             "kind": slide.get("kind"),
             "title": slide.get("title"),
             "claim": slide.get("claim"),

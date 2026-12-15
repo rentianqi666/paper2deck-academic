@@ -88,6 +88,7 @@ def _walk_files(root: Path, max_depth: int = 4) -> list[Path]:
             for name in dirnames
             if not name.startswith(".")
             and name not in {"__pycache__", "node_modules", "output", "preview", "assets"}
+            and not name.lower().startswith("output_")
         ]
         for filename in filenames:
             if filename.startswith("."):
@@ -246,9 +247,9 @@ def _choose_decks(
                 starting = stats[0][0]
 
     if template and starting and template.resolve() == starting.resolve():
-        mode = "adapt"
+        mode = "edit"
     elif starting:
-        mode = "adapt"
+        mode = "edit"
     elif template:
         mode = "template"
     else:
@@ -484,7 +485,7 @@ def load_case(
         output_contract=output_contract,
         output_dir=output_dir,
         warnings=warnings,
-        mode="adapt" if starting else ("template" if template else "fallback"),
+        mode="edit" if starting else ("template" if template else "fallback"),
     )
 
 

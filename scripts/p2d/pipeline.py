@@ -109,6 +109,7 @@ def _run_report(
         f"- Template: `{case.template.name}`" if case.template else "- Template: none (clean fallback theme)",
         f"- Starting deck: `{case.starting_deck.name}`" if case.starting_deck else "- Starting deck: none",
         f"- Mode: `{case.mode}`",
+        f"- Plan source: `{plan.get('plan_source', 'unknown')}`",
         f"- Slides: {len(plan.get('slides', []))} (cap {plan.get('max_slides')})",
         f"- Runtime: {seconds:.1f}s",
         "",
@@ -250,6 +251,109 @@ def _publish_aliases(case: CaseSpec, output_dir: Path, deck: Path, pdf: Optional
         shutil.copy2(source, target)
 
 
+def _build_plan_request(case: CaseSpec, paper, plan: dict[str, Any]) -> dict[str, Any]:
+    """Machine-readable brief for the LLM planning pass."""
+    evidence_catalog: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, Any]] = set()
+    for slide in plan.get("slides", []):
+        for item in slide.get("evidence", []) or []:
+            key = (str(item.get("kind")), str(item.get("label")), item.get("page"))
+            if key in seen:
+                continue
+            seen.add(key)
+            evidence_catalog.append(
+                {
+                    "id": f"E{len(evidence_catalog) + 1:02d}",
+                    "kind": item.get("kind"),
+                    "label": item.get("label"),
+                    "page": item.get("page"),
+                    "quote": item.get("quote", ""),
+                }
+            )
+    return {
+        "schema_version": "paper2deck-plan-request/v1",
+        "case_id": case.case_id,
+        "stage": "narrative_planning",
+        "instructions": [
+            "Write one defensible, audience-facing claim per slide; the title is the claim, not a section label.",
+            "Use 2-4 short bullets per content slide; do not paste whole paper paragraphs.",
+            "Select figures/tables only from the supplied catalog; keep their exact labels and pages.",
+            "Use only numbers and units that appear in paper_digest.json / evidence_catalog; never invent facts.",
+            "Speaker notes must explain transition, evidence, qualification, and next-slide link; do not repeat bullets.",
+            "Respect the audience, duration, slide cap, language, and required points.",
+            "If evidence is insufficient, say so in uncertainty rather than inventing a claim.",
+        ],
+        "constraints": {
+            "audience": case.audience,
+            "duration_min": case.duration_min,
+            "slide_min": case.slide_min,
+            "slide_max": plan.get("max_slides") or case.slide_max,
+            "language": plan.get("language"),
+            "required_points": case.required_points,
+            "forbidden": case.forbidden,
+        },
+        "paper": {
+            "source": paper.source.name,
+            "title": paper.title,
+            "authors": paper.authors,
+            "page_count": paper.page_count,
+            "backend": paper.backend,
+        },
+        "figures": [figure.to_dict() for figure in paper.figures],
+        "evidence_catalog": evidence_catalog,
+        "recommended_slide_count": plan.get("slide_count"),
+        "draft_plan_path": "plan.json",
+        "schema": "references/slide-plan-schema.md",
+        "output": "Rewrite /app/output/plan.json in place, then run --stage build --plan /app/output/plan.json.",
+    }
+
+
+def _write_plan_worksheet(case: CaseSpec, plan: dict[str, Any], output_dir: Path) -> Path:
+    lines = [
+        f"# Planning worksheet — {case.case_id}",
+        "",
+        "The default path is **extract → LLM narrative → build**. The draft below",
+        "is only a fallback. Rewrite it into claim-first slides before building.",
+        "",
+        f"- Audience: {case.audience}",
+        f"- Duration: {case.duration_min} min",
+        f"- Slide cap: {plan.get('max_slides')}",
+        f"- Language: {plan.get('language')}",
+        f"- Paper: {plan.get('deck_title')}",
+        "",
+        "Rules: one claim per slide; 2–4 short bullets; every bullet has a source;",
+        "numbers/units/figure labels must exist in the digest; notes = transition +",
+        "evidence explanation + qualification + next slide.",
+        "",
+        "| # | kind | current draft title | evidence | to rewrite |",
+        "|-|-|-|-|-|",
+    ]
+    for idx, slide in enumerate(plan.get("slides", []), start=1):
+        evidence = "; ".join(
+            f"{item.get('label')} (p.{item.get('page')})"
+            for item in slide.get("evidence", [])[:3]
+            if item
+        )
+        lines.append(
+            f"| {idx} | {slide.get('kind')} | {slide.get('title', '').replace('|', '/')} | {evidence.replace('|', '/')} | title / bullets / notes |"
+        )
+    lines += [
+        "",
+        "## Claim patterns",
+        "",
+        "- Motivation: `<observed limitation> constrains <goal>`",
+        "- Method: `<method> combines <mechanism> to <goal>`",
+        "- Results: `<metric> reaches <value> on <dataset> (vs <baseline>)`",
+        "- Limitation: `<claim> is bounded by <condition>`",
+        "- Conclusion: `<main trade-off or takeaway>`",
+        "",
+        "Do not write ‘Method: …’, ‘Results: …’, or a truncated paper sentence as the title.",
+    ]
+    path = output_dir / "plan_worksheet.md"
+    write_text(path, "\n".join(lines))
+    return path
+
+
 def run(args: argparse.Namespace) -> int:
     started = time.time()
     input_dir = Path(args.input).resolve() if args.input else None
@@ -295,21 +399,67 @@ def run(args: argparse.Namespace) -> int:
     warnings.extend(paper.warnings)
     save_digest(paper, output_dir)
 
-    if args.plan:
-        plan = read_json(Path(args.plan).resolve(), None)
+    if args.stage == "extract" or args.extract_only:
+        draft = build_plan(paper, case)
+        draft["plan_source"] = "auto_draft"
+        write_json(output_dir / "plan.json", draft)
+        request = _build_plan_request(case, paper, draft)
+        write_json(output_dir / "plan_request.json", request)
+        worksheet = _write_plan_worksheet(case, draft, output_dir)
+        write_json(
+            output_dir / "result.json",
+            {
+                "case_id": case.case_id,
+                "status": "extracted",
+                "summary": "Extraction and evidence catalog complete; plan.json is a draft for the LLM narrative pass.",
+                "artifacts": {
+                    "paper_digest": "paper_digest.json",
+                    "plan": "plan.json",
+                    "plan_request": "plan_request.json",
+                    "plan_worksheet": worksheet.name,
+                },
+                "uncertainty": warnings,
+                "output_contract": case.output_contract,
+            },
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "extracted",
+                    "case_id": case.case_id,
+                    "plan": str(output_dir / "plan.json"),
+                    "plan_request": str(output_dir / "plan_request.json"),
+                    "worksheet": str(worksheet),
+                    "next": "Rewrite plan.json with claim-first titles/notes, then run --stage build --plan plan.json.",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    plan_path = Path(args.plan).resolve() if args.plan else None
+    if plan_path is None and args.stage == "build" and (output_dir / "plan.json").exists():
+        plan_path = output_dir / "plan.json"
+    if plan_path:
+        plan = read_json(plan_path, None)
         if not isinstance(plan, dict):
             plan = build_plan(paper, case)
-            warnings.append(f"custom plan could not be read: {args.plan}")
+            plan["plan_source"] = "auto_fallback"
+            warnings.append(f"custom plan could not be read: {plan_path}")
         else:
             plan.setdefault("case_id", case.case_id)
             plan.setdefault("language", case.language)
             plan.setdefault("slides", [])
             plan.setdefault("uncertainty", [])
+            plan["plan_source"] = "custom_or_llm"
             errors = validate_plan(plan, paper)
             if errors:
                 warnings.extend(f"custom plan: {error}" for error in errors)
     else:
         plan = build_plan(paper, case)
+        plan["plan_source"] = "auto_fallback"
+        warnings.append("No plan was supplied; used the rule-based fallback plan.")
 
     # A paper with no text cannot support a claim-first deck; produce a minimal
     # honest artifact rather than inventing content.
@@ -338,18 +488,22 @@ def run(args: argparse.Namespace) -> int:
         return 2
 
     write_json(output_dir / "plan.json", plan)
+    write_json(output_dir / "plan_request.json", _build_plan_request(case, paper, plan))
+    _write_plan_worksheet(case, plan, output_dir)
     deck_path = output_dir / f"{case.case_id}.pptx"
     template_report = output_dir / "template_report.json"
     builder = DeckBuilder(plan, case, deck_path, template_report)
     try:
         build_log = builder.build()
         warnings.extend(build_log.get("warnings", []))
+        case.mode = build_log.get("mode", case.mode)
     except Exception as exc:
         warnings.append(f"template build failed ({exc}); retrying with a clean fallback theme")
         fallback_case = CaseSpec(**{**case.__dict__, "template": None, "starting_deck": None, "mode": "fallback"})
         builder = DeckBuilder(plan, fallback_case, deck_path, template_report)
         build_log = builder.build()
         warnings.extend(build_log.get("warnings", []))
+        case.mode = build_log.get("mode", "fallback")
 
     render_report = None
     if not args.no_render:
@@ -403,6 +557,11 @@ def run(args: argparse.Namespace) -> int:
     )
     if validation.get("status") == "fail":
         status = "partial"
+    partial_reasons = (
+        list(validation.get("errors", []))
+        if validation.get("status") == "fail"
+        else (list(warnings)[:20] if status == "partial" else [])
+    )
 
     result = build_result(
         case,
@@ -419,6 +578,7 @@ def run(args: argparse.Namespace) -> int:
         template_report=template_report,
         validation=validation,
         warnings=warnings,
+        partial_reason=partial_reasons,
     )
 
     _run_report(
@@ -445,6 +605,8 @@ def run(args: argparse.Namespace) -> int:
         "evidence_errors": evidence.get("summary", {}).get("errors"),
         "evidence_warnings": evidence.get("summary", {}).get("warnings"),
         "validation": validation.get("status"),
+        "plan_source": plan.get("plan_source"),
+        "mode": case.mode,
         "warnings": warnings[:20],
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -461,6 +623,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--input", default=None, help="Directory containing case.json and the paper/template (default: /input or cwd).")
     parser.add_argument("--output", default=None, help="Directory for deck, previews, evidence map, and result.json (default: /app/output or ./output).")
     parser.add_argument("--case", default=None, help="Explicit case.json path.")
+    parser.add_argument(
+        "--stage",
+        choices=["auto", "extract", "build"],
+        default="auto",
+        help="auto = extract+auto plan+build; extract = digest/plan_request only; build = build from --plan.",
+    )
+    parser.add_argument("--extract-only", action="store_true", help="Alias for --stage extract.")
     parser.add_argument("--plan", default=None, help="Use a reviewed plan.json instead of the automatic plan.")
     parser.add_argument("--assets-dir", default=None, help="Where extracted figure/table images are stored.")
     parser.add_argument("--max-slides", type=int, default=None, help="Override the case slide cap.")

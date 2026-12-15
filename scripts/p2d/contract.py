@@ -8,28 +8,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .case import CaseSpec
+from .contract_utils import collect_contract_specs, validate_json_schema
 from .extract import Paper
-from .util import relpath, sha256_file, write_json
+from .util import read_json, relpath, sha256_file, write_json
 
 
 def _contract_fields(output_contract: Any) -> list[str]:
-    fields: list[str] = []
-    if isinstance(output_contract, dict):
-        for key in ("fields", "required_fields", "result_fields", "schema_fields"):
-            value = output_contract.get(key)
-            if isinstance(value, list):
-                fields.extend(str(item) for item in value)
-            elif isinstance(value, dict):
-                fields.extend(str(item) for item in value.keys())
-        if not fields:
-            for key, value in output_contract.items():
-                if isinstance(value, (str, dict, list)):
-                    fields.append(str(key))
-    elif isinstance(output_contract, list):
-        fields.extend(str(item) for item in output_contract if isinstance(item, str))
-    # Preserve order while removing duplicates.
-    seen = set()
-    return [f for f in fields if not (f in seen or seen.add(f))]
+    return collect_contract_specs(output_contract)["fields"]
 
 
 def _artifact(output_dir: Path, path: Optional[Path]) -> Optional[str]:
@@ -56,6 +41,7 @@ def build_result(
     warnings: Optional[list[str]] = None,
     error: Optional[str] = None,
     change_log: Optional[list[str]] = None,
+    partial_reason: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     output_dir = Path(output_dir)
     previews = previews or []
@@ -105,6 +91,14 @@ def build_result(
                 "sha256": sha256_file(case.template) if case.template.exists() else None,
             }
         )
+    if case.starting_deck:
+        sources.append(
+            {
+                "kind": "starting_deck",
+                "path": case.starting_deck.name,
+                "sha256": sha256_file(case.starting_deck) if case.starting_deck.exists() else None,
+            }
+        )
     for figure in paper.figures:
         if figure.asset:
             sources.append(
@@ -132,6 +126,10 @@ def build_result(
             "errors": validation.get("errors", []),
             "warnings": validation.get("warnings", []),
         }
+
+    evidence_summary = None
+    if (output_dir / "evidence_map.json").exists():
+        evidence_summary = (read_json(output_dir / "evidence_map.json", {}) or {}).get("summary")
 
     if plan.get("slides"):
         summary = (
@@ -174,6 +172,15 @@ def build_result(
         },
         "validation": validation_summary,
         "error": error,
+        "partial_reason": list(partial_reason or []),
+        "plan_source": plan.get("plan_source"),
+        "mode": case.mode,
+        "contract_compliance": {
+            "required_fields": collect_contract_specs(case.output_contract)["fields"],
+            "required_paths": collect_contract_specs(case.output_contract)["required_paths"],
+            "schema_errors": [],
+            "notes": "Contract files are copied to their required names; known fields are mirrored at the top level.",
+        },
     }
 
     # Merge well-known contract fields at top level.
@@ -190,17 +197,33 @@ def build_result(
         "audience": case.audience,
         "duration_min": case.duration_min,
         "language": plan.get("language"),
-        "evidence": evidence_map and _artifact(output_dir, evidence_map),
         "speaker_notes": speaker_notes and _artifact(output_dir, speaker_notes),
         "pptx": artifacts["pptx"],
         "pdf": artifacts["pdf"],
+        "presentation": artifacts["pptx"],
+        "slide_count": len(slides),
+        "slide_plan": slides,
+        "evidence_summary": evidence_summary,
+        "evidence": evidence_map and _artifact(output_dir, evidence_map),
+        "notes": speaker_notes and _artifact(output_dir, speaker_notes),
+        "render_report": artifacts["render_report"],
+        "template_report": artifacts["template_report"],
+        "plan": artifacts["plan"],
+        "paper_digest": artifacts["paper_digest"],
     }
-    for field in _contract_fields(case.output_contract):
+    specs = collect_contract_specs(case.output_contract)
+    for field in specs["fields"]:
         if field in result:
             continue
         if field in known and known[field] is not None:
             result[field] = known[field]
         else:
             result[field] = None
+    schema_errors: list[str] = []
+    if specs["schema"] is not None:
+        schema_errors = validate_json_schema(result, specs["schema"], "$", specs["schema"])
+    result["contract_compliance"]["schema_errors"] = schema_errors[:50]
+    if schema_errors and status == "complete":
+        result["partial_reason"] = list(dict.fromkeys(result.get("partial_reason", []) + schema_errors[:20]))
     write_json(output_dir / "result.json", result)
     return result

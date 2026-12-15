@@ -9,6 +9,9 @@
 | No figure/table captions | `paper.figures` empty | text-only evidence; uncertainty records it | Accept or add a reviewed `plan.json` with figure refs |
 | Caption without image | `visual.asset` null | evidence card with label/page/caption | No fabrication; review the source page |
 | Template cannot open | `Presentation()` raises | retries with fallback theme; warning in result | Check the PPTX is not corrupted |
+| Starting deck has fixed pages | `starting_deck` with slides | `edit` mode keeps all pages, maps roles, preserves count/order/design | Check `template_report.json.edit_mapping` |
+| Plan has more pages than skeleton | plan cap vs skeleton count | trims overflow, protecting the conclusion; no page deletion | Raise the skeleton/plan budget if needed |
+| Plan has fewer pages than skeleton | unmatched skeleton pages | cleans sample text and turns extras into backup/closing pages | No sample text remains |
 | No PDF renderer | LibreOffice/PowerPoint both fail | editable PPTX + `partial`; no previews | Install LibreOffice or inspect PPTX directly |
 | PDF page count mismatch | renderer page count != slide count | `partial`; validation error | Check the converter/fonts |
 | Shape outside canvas | geometry check | warning + `shape_bounds_issues` | Adjust template margins or content length |

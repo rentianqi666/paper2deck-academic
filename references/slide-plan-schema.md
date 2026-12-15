@@ -16,6 +16,7 @@ that need a better claim without touching code.
   "duration_min": 15,
   "slide_count": 10,
   "max_slides": 10,
+  "plan_source": "custom_or_llm",
   "slides": [
     {
       "kind": "title",
@@ -79,6 +80,7 @@ that need a better claim without touching code.
 | `slides[].visual` | `null` or `{label, kind, asset, caption, page, quote}` |
 | `slides[].evidence` | At least one source with a page |
 | `slides[].notes` | Speaker notes distinct from bullets |
+| `plan_source` | `custom_or_llm`, `auto_draft`, or `auto_fallback` |
 
 ## Evidence item
 
@@ -111,3 +113,14 @@ Chinese decks can use `过渡 / 强调 / 可能被问 / 边界`.
 3. Keep `bullets` under ~180 characters; the builder will fit/drop overflow.
 4. A visual with no asset is allowed and becomes an evidence card.
 5. Rebuild with `--plan`; the validator re-checks all evidence and numbers.
+
+## Title patterns
+
+A title is a claim, not a section label. Use one of:
+
+- `Recurrent encoders serialize computation and limit parallel training`
+- `The Transformer reaches 28.4 BLEU on WMT 2014 EN-DE`
+- `Cross-lingual transfer is untested in the current experiments`
+
+Avoid `Method: …`, `Results: …`, `Why it matters: …`, and truncated paper
+sentences ending in a dangling preposition.
