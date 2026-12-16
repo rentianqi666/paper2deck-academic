@@ -506,23 +506,40 @@ class DeckBuilder:
     def _set_title(self, slide, text: str, kind: str = "content") -> None:
         assert self.prs is not None
         title_shape, _, _ = self._placeholders(slide)
+        template_style = self._mode in {"template", "edit"} and title_shape is not None
         slide_w_in = self.prs.slide_width / 914400
         slide_h_in = self.prs.slide_height / 914400
         if title_shape is not None:
             width_in = max(2.0, title_shape.width / 914400)
             height_in = max(0.5, title_shape.height / 914400)
             base = 34.0 if kind == "title" else 28.0
+            original_size = None
+            try:
+                runs = title_shape.text_frame.paragraphs[0].runs
+                if runs and runs[0].font.size is not None:
+                    original_size = runs[0].font.size.pt
+            except Exception:
+                original_size = None
+            if template_style and original_size:
+                base = max(20.0, min(base, original_size))
             size = _fit_title(text, width_in, height_in, self.language, base)
             text_frame = title_shape.text_frame
             _clear_text_frame(text_frame)
-            text_frame.vertical_anchor = MSO_ANCHOR.TOP
+            if self._mode == "fallback":
+                text_frame.vertical_anchor = MSO_ANCHOR.TOP
             p = text_frame.paragraphs[0]
             p.text = text
-            p.alignment = PP_ALIGN.LEFT
+            if self._mode == "fallback" or title_shape is None:
+                p.alignment = PP_ALIGN.LEFT
             _set_paragraph_spacing(p, after=4)
             color = WHITE if (self._mode == "fallback" and kind == "title") else None
             for run in p.runs:
-                _set_run(run, size, bold=True, color=color, font=self.font)
+                if template_style:
+                    # Preserve the template's theme font/color/bold; only cap
+                    # the size so a long claim still fits the placeholder.
+                    run.font.size = Pt(size)
+                else:
+                    _set_run(run, size, bold=True, color=color, font=self.font)
         else:
             # No title placeholder: add a textbox in a safe area.
             left = Inches(0.6)
@@ -549,6 +566,13 @@ class DeckBuilder:
             top_in = body_shape.top / 914400
             width_in = body_shape.width / 914400
             height_in = body_shape.height / 914400
+            original_body_size = None
+            try:
+                runs = body_shape.text_frame.paragraphs[0].runs
+                if runs and runs[0].font.size is not None:
+                    original_body_size = runs[0].font.size.pt
+            except Exception:
+                original_body_size = None
             if width_in < 0.5:
                 width_in = slide_w_in - 1.3
                 try:
@@ -556,6 +580,7 @@ class DeckBuilder:
                 except Exception:
                     pass
             using_placeholder = True
+            template_style = self._mode in {"template", "edit"}
         else:
             left_in = 0.65
             top_in = 1.6
@@ -563,6 +588,8 @@ class DeckBuilder:
             height_in = slide_h_in - 2.1
             body_shape = slide.shapes.add_textbox(Inches(left_in), Inches(top_in), Inches(width_in), Inches(height_in))
             using_placeholder = False
+            template_style = False
+            original_body_size = None
 
         if visual:
             # Keep a text column and reserve the right half for the figure.
@@ -573,8 +600,11 @@ class DeckBuilder:
                 except Exception:
                     pass
         else:
-            # Use the full content width when there is no figure.
-            width_in = max(width_in, slide_w_in - 1.25)
+            # Use the full content width only in the fallback theme. A template
+            # body placeholder is part of the designed layout; expanding it
+            # would silently override the template.
+            if self._mode == "fallback":
+                width_in = max(width_in, slide_w_in - 1.25)
         # Write all four geometry values explicitly and in this order. A
         # placeholder may inherit <a:off>/<a:ext> from its layout; changing only
         # one value can leave a transform with an offset but no extent, which
@@ -588,11 +618,12 @@ class DeckBuilder:
             body_shape.height = Inches(height_in)
         except Exception:
             pass
-        base = 19.0 if len(bullets) <= 3 else 17.0
+        base = (original_body_size or (19.0 if len(bullets) <= 3 else 17.0)) if template_style else (19.0 if len(bullets) <= 3 else 17.0)
         size, fitted = _fit_bullets(bullets, width_in, height_in, base, self.language)
         text_frame = body_shape.text_frame
         _clear_text_frame(text_frame)
-        text_frame.vertical_anchor = MSO_ANCHOR.TOP
+        if self._mode == "fallback":
+            text_frame.vertical_anchor = MSO_ANCHOR.TOP
         first = True
         for bullet in fitted:
             p = text_frame.paragraphs[0] if first else text_frame.add_paragraph()
@@ -603,7 +634,10 @@ class DeckBuilder:
             _set_paragraph_spacing(p, before=0, after=7, line=1.02)
             _hanging_indent(p)
             for run in p.runs:
-                _set_run(run, size, bold=False, font=self.font)
+                if using_placeholder and template_style:
+                    run.font.size = Pt(size)
+                else:
+                    _set_run(run, size, bold=False, font=self.font)
 
     def _add_picture(self, slide, visual: dict[str, Any], kind: str) -> None:
         assert self.prs is not None
@@ -780,13 +814,25 @@ class DeckBuilder:
             subtitle_shape = next((s for s in others if s is not None), None)
             if subtitle_shape is not None:
                 tf = subtitle_shape.text_frame
+                original_size = None
+                try:
+                    runs = tf.paragraphs[0].runs
+                    if runs and runs[0].font.size is not None:
+                        original_size = runs[0].font.size.pt
+                except Exception:
+                    original_size = None
                 _clear_text_frame(tf)
                 p = tf.paragraphs[0]
                 p.text = subtitle
-                p.alignment = PP_ALIGN.LEFT
-                subtitle_color = WHITE if (self._mode == "fallback" or _background_is_dark(slide)) else GRAY
+                if self._mode == "fallback":
+                    p.alignment = PP_ALIGN.LEFT
                 for run in p.runs:
-                    _set_run(run, 17, bold=False, color=subtitle_color, font=self.font)
+                    if self._mode == "fallback":
+                        subtitle_color = WHITE if _background_is_dark(slide) or self._mode == "fallback" else GRAY
+                        _set_run(run, 17, bold=False, color=subtitle_color, font=self.font)
+                    else:
+                        # Keep the template's subtitle font/color/alignment.
+                        run.font.size = Pt(original_size or 17)
                 if self._mode == "fallback":
                     try:
                         subtitle_shape.left = Inches(0.75)

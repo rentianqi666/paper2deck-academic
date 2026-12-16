@@ -78,6 +78,9 @@ the PPTX with the most layouts is the template.
 - Picks layouts by placeholder ownership, not by hard-coded layout index.
 - Preserves the template's slide size, masters, layouts, theme, footer, logo, and
   slide-number placeholders.
+- In template/edit mode, preserves the placeholder's theme font, color,
+  alignment, vertical anchor, and body geometry; only a visual page shrinks
+  the body column to make room for the figure.
 - When a starting deck is supplied, switches to `edit` mode: keeps page count,
   page order, page roles, sample-page graphics, and fills the existing
   placeholders by role. Exact role matches are reserved first.

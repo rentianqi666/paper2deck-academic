@@ -15,9 +15,12 @@
 ## 好作品：一个可加载、可运行、可复核的 Skill
 
 `paper2deck-academic` 是一个纯文本 Skill。首版（attempt 161973）在平台得到
-**74/100**，低于同题公开样本（100 条）的最低值 76；两份评审意见都指出三个
-系统性缺口：**叙事交给规则截取、starting deck 只保留封面重建、输出契约校验
-过宽**。当前 V2 按这三项重做，核心入口改为两段式：
+**74/100**，低于同题公开样本（100 条）的最低值 76；V2（attempt 164272）改为
+两段式 LLM 规划、起始 deck 编辑模式与严格契约后得到 **76.33/100**。当前 V3
+继续修复模板保真：模板/起始 deck 的标题、副标题、正文字体/颜色/对齐/垂直锚点
+和正文占位符几何不再被构建器强制覆盖；只有视觉页为了给图表让位才缩小正文栏。
+
+核心入口仍为两段式：
 
 ```bash
 # 1) 抽取证据 + 生成规划 brief / worksheet
@@ -85,6 +88,7 @@ python /skills/weekly-skill/scripts/paper2deck.py \
 | 模板 + starting deck（10 页固定骨架，样例文本清理） | 10 页；页数/页序/样张图形保留；SAMPLE 文本未泄漏；角色映射报告写入 template_report；validation pass |
 | 固定 10 页骨架 + 角色映射 | 精确角色（title/background/question/method/method-detail/setup/results/limitations/conclusion）优先落到原页；contributions/references 等溢出内容落到未使用的 discussion 页；不删页 |
 | 仅模板（无 starting deck） | 8 页；模板 layouts/size 保留；validation pass |
+| 模板字体/对齐/正文占位符几何保真 | 模板标题居中/字体颜色不被覆盖；无图页正文宽度保持模板值；validation pass |
 | JSON Schema 输出契约（required/properties/items） | 8 页；schema 校验 pass；evidence_summary/slide_plan 等字段落位 |
 | 两段式 extract → 手改 plan → build | 8 页；plan_source=custom_or_llm；validation pass |
 | 中文 Markdown 论文（10 页上限） | 10 页；中文标题/备注/字体；数字 86.4% 可追溯；validation pass |

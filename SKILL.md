@@ -162,6 +162,9 @@ See `references/llm-planning.md` for the prompt template and examples.
 - Write all four geometry values (`left`, `top`, `width`, `height`) when resizing
   a placeholder. A placeholder can inherit `<a:off>`/`<a:ext>` from its layout;
   changing only one value can produce a zero-width text column.
+- Preserve the template's title/subtitle/body theme font, color, alignment,
+  vertical anchor, and body placeholder geometry. Do not expand a template body
+  to full slide width; only visual slides shrink the body column for the figure.
 - Preserve footer/logo/date/slide-number placeholders. Only fill them when they
   exist.
 - If a starting deck has sample content, clear sample copy (including long
@@ -272,6 +275,6 @@ limitation and keeps the editable PPTX path working.
 
 ## Version
 
-`1.1.0` · schema versions: plan `paper2deck-plan/v1`, evidence
+`1.2.0` · schema versions: plan `paper2deck-plan/v1`, evidence
 `paper2deck-evidence/v1`, validation `paper2deck-validation/v1`,
 plan request `paper2deck-plan-request/v1`.
