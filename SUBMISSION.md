@@ -16,9 +16,12 @@
 
 `paper2deck-academic` 是一个纯文本 Skill。首版（attempt 161973）在平台得到
 **74/100**，低于同题公开样本（100 条）的最低值 76；V2（attempt 164272）改为
-两段式 LLM 规划、起始 deck 编辑模式与严格契约后得到 **76.33/100**。当前 V3
-继续修复模板保真：模板/起始 deck 的标题、副标题、正文字体/颜色/对齐/垂直锚点
-和正文占位符几何不再被构建器强制覆盖；只有视觉页为了给图表让位才缩小正文栏。
+两段式 LLM 规划、起始 deck 编辑模式与严格契约后得到 **76.33/100**。V3
+修复模板保真（标题/副标题/正文字体/颜色/对齐/垂直锚点和正文占位符几何不被
+强制覆盖；只有视觉页为了给图表让位才缩小正文栏）。当前 V4 继续补充证据语义：
+`quote_bbox`（PDF 文本块坐标）、`figure_bbox`、`support_type` 统计、
+数字 `unit_verified` 与 `sources_with_bbox` 覆盖汇总，让证据映射从“有来源”
+进一步变成“可判断强弱与定位”。
 
 核心入口仍为两段式：
 
@@ -91,6 +94,7 @@ python /skills/weekly-skill/scripts/paper2deck.py \
 | 模板字体/对齐/正文占位符几何保真 | 模板标题居中/字体颜色不被覆盖；无图页正文宽度保持模板值；validation pass |
 | JSON Schema 输出契约（required/properties/items） | 8 页；schema 校验 pass；evidence_summary/slide_plan 等字段落位 |
 | 两段式 extract → 手改 plan → build | 8 页；plan_source=custom_or_llm；validation pass |
+| 证据语义汇总 | direct 47 条、context_only 2 条；数字 unit_verified 全通过；evidence errors 0 |
 | 中文 Markdown 论文（10 页上限） | 10 页；中文标题/备注/字体；数字 86.4% 可追溯；validation pass |
 | DOCX 论文 | 8 页；validation pass |
 | LaTeX 源文件 | 8 页；validation pass |

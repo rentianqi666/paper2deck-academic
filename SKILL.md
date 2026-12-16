@@ -239,8 +239,9 @@ Schema (`type`, `required`, `properties`, `items`, `enum`,
 
 `evidence_map.json` carries `slide_id`, `claim_id`, `source_file`,
 `source_page`, quote/condition/unit, `figure_label`, `figure_bbox`,
-`support_type` (`direct` / `indirect` / `context_only` / `unverified`), and
-uncertainty for each source.
+`quote_bbox`, `support_type` (`direct` / `indirect` / `context_only` /
+`unverified`), unit consistency (`unit_verified`), and uncertainty for each
+source. The summary includes `support_types` and `sources_with_bbox`.
 
 ## Dependencies
 
@@ -275,6 +276,6 @@ limitation and keeps the editable PPTX path working.
 
 ## Version
 
-`1.2.0` · schema versions: plan `paper2deck-plan/v1`, evidence
+`1.3.0` · schema versions: plan `paper2deck-plan/v1`, evidence
 `paper2deck-evidence/v1`, validation `paper2deck-validation/v1`,
 plan request `paper2deck-plan-request/v1`.

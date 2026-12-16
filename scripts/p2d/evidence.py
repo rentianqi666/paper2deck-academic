@@ -46,6 +46,24 @@ def _section_labels(paper: Paper) -> set[str]:
     return {s.heading.lower() for s in paper.sections} | {s.key for s in paper.sections}
 
 
+def _find_quote_bbox(paper: Paper, quote: str, page: Optional[int]) -> Optional[dict[str, Any]]:
+    """Locate the text block that contains a quoted sentence, when geometry exists."""
+    key = text_key(quote)
+    if not key or len(key) < 12:
+        return None
+    pages = [p for p in paper.pages if p.number == page] + [p for p in paper.pages if p.number != page]
+    for current in pages:
+        for block in current.blocks:
+            if not block.bbox:
+                continue
+            block_key = text_key(block.text)
+            if not block_key:
+                continue
+            if key in block_key or block_key in key:
+                return {"page": current.number, "bbox": list(block.bbox)}
+    return None
+
+
 def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> dict[str, Any]:
     paper_key = text_key(paper.full_text)
     figure_map = _figure_labels(paper)
@@ -131,6 +149,14 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
                 source["support_type"] = "unverified"
             if kind == "figure" or kind == "table":
                 source["condition"] = source.get("caption", "")
+            if source.get("note"):
+                source["uncertainty"] = source["note"]
+                if source["support_type"] == "direct":
+                    source["support_type"] = "indirect"
+            quote_bbox = _find_quote_bbox(paper, source.get("quote", ""), source.get("source_page"))
+            if quote_bbox:
+                source["quote_bbox"] = quote_bbox["bbox"]
+                source["quote_bbox_page"] = quote_bbox["page"]
             sources.append(source)
 
         # Every numeric token on the slide must be traceable.
@@ -138,12 +164,16 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
         numbers = []
         for token in numeric_tokens(text):
             found = _find_number(paper, token)
+            slide_value, slide_unit = canonical_number(token)
+            found_unit = canonical_number(found["token"])[1] if found else ""
+            unit_verified = bool(found) and (not slide_unit or not found_unit or slide_unit == found_unit)
             numbers.append(
                 {
                     "token": token,
-                    "value": canonical_number(token)[0],
-                    "unit": canonical_number(token)[1],
+                    "value": slide_value,
+                    "unit": slide_unit,
                     "verified": bool(found),
+                    "unit_verified": unit_verified,
                     "page": found.get("page") if found else None,
                     "source_file": paper.source.name,
                     "source_quote": clip_text(found.get("sentence", ""), 260) if found else "",
@@ -172,6 +202,7 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
             "speaker_notes": slide.get("notes", ""),
             "warnings": warnings,
             "errors": errors,
+            "support_types": _count_sources(sources),
         }
         slide_entries.append(entry)
         total_warnings.extend(f"slide {index}: {w}" for w in warnings)
@@ -193,6 +224,10 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
             "unverified_numbers": sum(1 for entry in slide_entries for n in entry["numbers"] if not n["verified"]),
             "warnings": len(total_warnings),
             "errors": len(total_errors),
+            "support_types": _count_sources([s for entry in slide_entries for s in entry["sources"]]),
+            "sources_with_bbox": sum(
+                1 for entry in slide_entries for s in entry["sources"] if s.get("quote_bbox") or s.get("figure_bbox")
+            ),
         },
         "slides": slide_entries,
         "warnings": total_warnings,
@@ -201,6 +236,14 @@ def build_evidence_map(plan: dict[str, Any], paper: Paper, output_dir: Path) -> 
     write_json(output_dir / "evidence_map.json", result)
     write_text(output_dir / "evidence_map.md", _evidence_markdown(result))
     return result
+
+
+def _count_sources(sources: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {"direct": 0, "indirect": 0, "context_only": 0, "unverified": 0}
+    for source in sources:
+        key = str(source.get("support_type") or "unverified")
+        counts[key] = counts.get(key, 0) + 1
+    return counts
 
 
 def _evidence_markdown(evidence: dict[str, Any]) -> str:
@@ -213,6 +256,9 @@ def _evidence_markdown(evidence: dict[str, Any]) -> str:
         "Every slide is mapped to a page, section, figure/table, or numeric source in the provided PDF. "
         "Quotes are verbatim from the extraction unless marked otherwise.",
         "",
+        f"Support types: {evidence.get('summary', {}).get('support_types', {})} · "
+        f"sources with bbox geometry: {evidence.get('summary', {}).get('sources_with_bbox', 0)}",
+        "",
     ]
     for entry in evidence["slides"]:
         lines.append(f"## Slide {entry['slide']:02d} — {entry['title']}")
@@ -222,6 +268,7 @@ def _evidence_markdown(evidence: dict[str, Any]) -> str:
             for source in entry["sources"]:
                 lines.append(
                     f"- {source['kind'].title()}: **{source['label']}** (p. {source['page']})"
+                    + (f" · {source.get('support_type', 'unverified')}")
                     + (f" — {source['quote']}" if source.get("quote") else "")
                 )
         else:

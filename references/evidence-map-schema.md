@@ -20,7 +20,9 @@ quote, and every number without opening the PDF.
     "verified_numbers": 12,
     "unverified_numbers": 0,
     "warnings": 0,
-    "errors": 0
+    "errors": 0,
+    "support_types": {"direct": 10, "indirect": 2, "context_only": 1, "unverified": 0},
+    "sources_with_bbox": 4
   },
   "slides": [
     {
@@ -59,6 +61,7 @@ quote, and every number without opening the PDF.
           "value": "28.4",
           "unit": "bleu",
           "verified": true,
+          "unit_verified": true,
           "page": 8,
           "source_file": "paper.pdf",
           "source_quote": "Our model achieves 28.4 BLEU ...",

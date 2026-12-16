@@ -168,7 +168,7 @@ def build_result(
         "environment": {
             "python": sys.version.split()[0],
             "platform": platform.platform(),
-            "paper2deck": "1.2.0",
+            "paper2deck": "1.3.0",
         },
         "validation": validation_summary,
         "error": error,
