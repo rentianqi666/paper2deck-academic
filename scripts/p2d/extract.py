@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -15,9 +16,11 @@ from .util import (
     normalize_text,
     one_line,
     remove_citations,
+    run_command,
     sentence_split,
     text_key,
     unique,
+    which,
     write_json,
 )
 
@@ -1248,16 +1251,125 @@ def _export_images_docx(path: Path, paper: Paper, assets_dir: Path) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
+def _ocr_language(tesseract: str) -> str:
+    result = run_command([tesseract, "--list-langs"], timeout=20)
+    langs = set()
+    if result.get("ok"):
+        for line in result.get("stdout", "").splitlines():
+            line = line.strip()
+            if line and not line.lower().startswith("list of available"):
+                langs.add(line)
+    if "chi_sim" in langs and "eng" in langs:
+        return "chi_sim+eng"
+    if "chi_sim" in langs:
+        return "chi_sim"
+    return "eng"
+
+
+def _ocr_pdf(path: Path) -> Optional[Paper]:
+    """OCR fallback for scanned/encrypted PDFs when a tesseract binary exists.
+
+    This is deliberately conservative: it only runs after the normal text
+    backends produced little or no text, and it keeps the OCR output in the
+    same Paper structure so the evidence/planning layers remain unchanged.
+    """
+    tesseract = which("tesseract")
+    if not tesseract:
+        return None
+    language = _ocr_language(tesseract)
+    images: list[tuple[int, Path, float, float]] = []
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(str(path))
+        tmp = tempfile.mkdtemp(prefix="paper2deck-ocr-")
+        tmp_path = Path(tmp)
+        for index, page in enumerate(doc):
+            if index >= 40:
+                break
+            pix = page.get_pixmap(matrix=fitz.Matrix(200 / 72, 200 / 72), alpha=False)
+            image = tmp_path / f"page-{index + 1:02d}.png"
+            pix.save(str(image))
+            images.append((index + 1, image, float(page.rect.width), float(page.rect.height)))
+        doc.close()
+    except Exception:
+        images = []
+    if not images:
+        pdftoppm = which("pdftoppm")
+        if pdftoppm:
+            import subprocess
+
+            tmp_path = Path(tempfile.mkdtemp(prefix="paper2deck-ocr-"))
+            # Discover page count through pdfinfo/pypdf if possible.
+            page_count = 0
+            try:
+                from pypdf import PdfReader
+
+                page_count = len(PdfReader(str(path)).pages)
+            except Exception:
+                page_count = 0
+            for index in range(1, min(page_count, 40) + 1):
+                image = tmp_path / f"page-{index:02d}.png"
+                result = run_command(
+                    [pdftoppm, "-f", str(index), "-l", str(index), "-r", "200", "-png", "-singlefile", str(path), str(image.with_suffix(""))],
+                    timeout=120,
+                )
+                if result.get("ok") and image.exists():
+                    images.append((index, image, 612.0, 792.0))
+    if not images:
+        return None
+
+    pages: list[Page] = []
+    for page_number, image, width, height in images:
+        result = run_command([tesseract, str(image), "stdout", "-l", language, "--psm", "6"], timeout=120)
+        if not result.get("ok"):
+            continue
+        text = normalize_text(result.get("stdout", ""))
+        if len(text.strip()) < 10:
+            continue
+        blocks = _pypdf_blocks(text, page_number)
+        pages.append(
+            Page(
+                number=page_number,
+                width=width,
+                height=height,
+                blocks=blocks,
+                text="\n".join(block.text for block in blocks),
+            )
+        )
+    if not pages:
+        return None
+    paper = _structure_from_pages(path, ".pdf", pages)
+    paper.backend = "ocr"
+    paper.warnings.append(
+        "OCR fallback was used because the PDF had little/no extractable text; verify numbers and units against the source images."
+    )
+    return paper
+
+
 def extract_paper(path: Path, assets_dir: Optional[Path] = None) -> Paper:
     path = Path(path).resolve()
     suffix = path.suffix.lower()
     errors: list[str] = []
     if suffix == ".pdf":
+        best: Optional[Paper] = None
+        best_len = -1
         for backend in (_extract_pdf_fitz, _extract_pdf_poppler, _extract_pdf_pypdf):
             try:
-                return backend(path, assets_dir)
+                candidate = backend(path, assets_dir)
+                text_len = len(candidate.full_text.strip())
+                if text_len > 120:
+                    return candidate
+                if text_len > best_len:
+                    best = candidate
+                    best_len = text_len
             except Exception as exc:
                 errors.append(f"{backend.__name__}: {exc}")
+        ocr = _ocr_pdf(path)
+        if ocr is not None and len(ocr.full_text.strip()) > 120:
+            return ocr
+        if best is not None:
+            return best
         paper = Paper(source=path, source_type=".pdf", backend="none")
         paper.warnings.append("all PDF backends failed: " + " | ".join(errors)[:1200])
         return paper

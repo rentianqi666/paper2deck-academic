@@ -4,7 +4,8 @@
 |---|---|---|---|
 | No paper file | `case.paper is None` | `failed`; one-page explanation deck; no PDF | Supply a PDF/DOCX/TEX/TXT under `/input` |
 | Encrypted PDF | all PDF backends raise | `failed`; explanation deck; error names the encryption | Supply an unlocked copy or the password out of band |
-| Scanned PDF, no OCR | per-page text < threshold; all sections empty | `failed`; explanation deck | Supply OCR text or a text-based PDF |
+| Scanned PDF, OCR available | normal text backends yield little/no text | tesseract fallback; warning records OCR uncertainty | Check OCR numbers/units against page images |
+| Scanned PDF, no OCR | per-page text < threshold; all sections empty; no tesseract | `failed`; explanation deck | Supply OCR text or a text-based PDF |
 | No section headings | section list empty | automatic paragraph grouping; uncertainty records it | Review `plan.json` and add headings manually |
 | No figure/table captions | `paper.figures` empty | text-only evidence; uncertainty records it | Accept or add a reviewed `plan.json` with figure refs |
 | Caption without image | `visual.asset` null | evidence card with label/page/caption | No fabrication; review the source page |

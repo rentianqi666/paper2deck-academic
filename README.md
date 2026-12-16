@@ -108,7 +108,8 @@ the LLM's structural rewrite.
 Required: Python 3.9+, `python-pptx`, `pypdf`, `Pillow`.
 
 Optional: `PyMuPDF` (best figure crops), Poppler (`pdftotext`/`pdftoppm`),
-LibreOffice (`soffice`), or Microsoft PowerPoint on Windows.
+`tesseract` + language data (OCR fallback), LibreOffice (`soffice`), or Microsoft
+PowerPoint on Windows.
 
 ```bash
 python -m pip install -r requirements.txt

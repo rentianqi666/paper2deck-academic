@@ -7,3 +7,4 @@ Pillow>=9.5,<13
 #   PyMuPDF>=1.24      better text blocks + figure crops
 #   LibreOffice        PPTX -> PDF rendering (system package, not pip)
 #   poppler-utils      pdftotext/pdftoppm fallback (system package)
+#   tesseract-ocr      OCR fallback for scanned PDFs (system package)

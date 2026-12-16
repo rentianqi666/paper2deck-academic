@@ -195,6 +195,7 @@ fabricated chart.
 |---|---|
 | No paper found | `result.json` status `failed`, one-page explanation deck, error recorded |
 | Encrypted / scanned PDF, no OCR | status `failed`, no invented content, error tells the caller what to supply |
+| Scanned PDF, OCR available | tesseract fallback extracts text; warning says OCR text may contain recognition errors |
 | No section structure | falls back to abstract/paragraph flow; uncertainty records it |
 | No figure/table assets | text evidence + evidence cards; uncertainty records it |
 | Template cannot be opened | retries with the clean fallback theme; warning records the original error |
@@ -256,6 +257,7 @@ Optional, used when present:
 
 - `PyMuPDF` (`fitz`) for text blocks and figure crops — preferred
 - `pdftotext` / `pdftoppm` (Poppler) as a no-PyMuPDF fallback
+- `tesseract` + `chi_sim`/`eng` language data for the OCR fallback
 - LibreOffice (`soffice`) for PPTX → PDF; PowerPoint COM on Windows
 
 The skill never requires network access. If a library is missing, it records the
@@ -276,6 +278,6 @@ limitation and keeps the editable PPTX path working.
 
 ## Version
 
-`1.3.0` · schema versions: plan `paper2deck-plan/v1`, evidence
+`1.4.0` · schema versions: plan `paper2deck-plan/v1`, evidence
 `paper2deck-evidence/v1`, validation `paper2deck-validation/v1`,
 plan request `paper2deck-plan-request/v1`.
